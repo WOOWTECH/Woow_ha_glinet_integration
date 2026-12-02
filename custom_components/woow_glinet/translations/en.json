@@ -77,7 +77,39 @@
         "name": "Firmware version"
       },
       "connected_clients": {
-        "name": "Connected devices"
+        "name": "Connected devices",
+        "state_attributes": {
+          "wired": {
+            "name": "Wired"
+          },
+          "wifi_2_4": {
+            "name": "Wi-Fi 2.4 GHz"
+          },
+          "wifi_5": {
+            "name": "Wi-Fi 5 GHz"
+          },
+          "wifi_6": {
+            "name": "Wi-Fi 6 GHz"
+          },
+          "guest_2_4": {
+            "name": "Guest 2.4 GHz"
+          },
+          "guest_5": {
+            "name": "Guest 5 GHz"
+          },
+          "guest_6": {
+            "name": "Guest 6 GHz"
+          },
+          "iot": {
+            "name": "IoT network"
+          },
+          "mlo": {
+            "name": "Wi-Fi MLO"
+          },
+          "other": {
+            "name": "Other"
+          }
+        }
       },
       "wan_download": {
         "name": "WAN download speed"
@@ -90,6 +122,116 @@
       },
       "client_upload": {
         "name": "Upload speed"
+      },
+      "client_ip": {
+        "name": "IP address",
+        "state_attributes": {
+          "fixed": {
+            "name": "Fixed IP"
+          }
+        }
+      },
+      "client_connection": {
+        "name": "Connection",
+        "state": {
+          "wired": "Wired",
+          "wifi_2_4": "Wi-Fi 2.4 GHz",
+          "wifi_5": "Wi-Fi 5 GHz",
+          "wifi_6": "Wi-Fi 6 GHz",
+          "guest_2_4": "Guest 2.4 GHz",
+          "guest_5": "Guest 5 GHz",
+          "guest_6": "Guest 6 GHz",
+          "iot": "IoT network",
+          "mlo": "Wi-Fi MLO",
+          "other": "Other"
+        }
+      },
+      "client_online_since": {
+        "name": "Online since"
+      },
+      "client_total_download": {
+        "name": "Total downloaded"
+      },
+      "client_total_upload": {
+        "name": "Total uploaded"
+      },
+      "wan_ip": {
+        "name": "WAN IP address",
+        "state_attributes": {
+          "gateway": {
+            "name": "Gateway"
+          },
+          "dns": {
+            "name": "DNS servers"
+          },
+          "protocol": {
+            "name": "Connection type"
+          }
+        }
+      },
+      "public_ip": {
+        "name": "Public IP address"
+      },
+      "port_speed": {
+        "name": "{port} link speed",
+        "state_attributes": {
+          "duplex": {
+            "name": "Duplex"
+          },
+          "used_as": {
+            "name": "Used as"
+          }
+        }
+      },
+      "cpu_temperature": {
+        "name": "CPU temperature"
+      },
+      "fan_speed": {
+        "name": "Fan speed",
+        "state_attributes": {
+          "running": {
+            "name": "Running"
+          }
+        }
+      },
+      "load": {
+        "name": "Load",
+        "state_attributes": {
+          "load_5": {
+            "name": "Load (5 min)"
+          },
+          "load_15": {
+            "name": "Load (15 min)"
+          }
+        }
+      },
+      "memory_used": {
+        "name": "Memory used"
+      },
+      "last_boot": {
+        "name": "Last boot"
+      },
+      "radio_channel": {
+        "name": "{band} channel",
+        "state_attributes": {
+          "state": {
+            "name": "State"
+          }
+        }
+      },
+      "tailscale_status": {
+        "name": "Tailscale",
+        "state": {
+          "off": "Off",
+          "needs_login": "Needs login",
+          "needs_approval": "Waiting for approval",
+          "connected": "Connected",
+          "connecting": "Connecting",
+          "unknown": "Unknown"
+        }
+      },
+      "tailscale_ip": {
+        "name": "Tailscale IP address"
       }
     },
     "switch": {
@@ -111,6 +253,16 @@
     "button": {
       "reboot": {
         "name": "Reboot"
+      }
+    },
+    "binary_sensor": {
+      "internet": {
+        "name": "Internet",
+        "state_attributes": {
+          "links": {
+            "name": "Links in use"
+          }
+        }
       }
     }
   }

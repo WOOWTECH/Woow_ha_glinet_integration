@@ -11,9 +11,12 @@ The same features on a firmware that lacks them (the default, GL-SFT1200 model) 
 from __future__ import annotations
 
 import asyncio
+import time
+from datetime import datetime
 from typing import Any
 
 import pytest
+from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -26,7 +29,8 @@ from custom_components.woow_glinet.activity import ActivityLog, Origin
 from custom_components.woow_glinet.const import DOMAIN
 from custom_components.woow_glinet.coordinator import GlinetCoordinator
 from custom_components.woow_glinet.feed import router_snapshot
-from testkit import HOST, HOST2, STRANGER_MAC, RouterWorld
+from mock_router import RpcError
+from testkit import HOST, HOST2, STRANGER_MAC, RouterWorld, override
 from conftest import SetupRouter
 
 PANEL = Origin("panel", user="Alice")
@@ -318,3 +322,216 @@ async def test_on_firmware_without_set_info_renaming_is_switched_off(hass: HomeA
     assert router_snapshot(coordinator)["features"]["client_rename"] is False
     assert heard == [False], "the open panels hear it at once"
     unsubscribe()
+
+
+# ===================================================================================== the extra sensors (only some firmware has the data)
+def state(hass: HomeAssistant, domain: str, entry: MockConfigEntry, key: str) -> Any:
+    entity_id = er.async_get(hass).async_get_entity_id(domain, DOMAIN, f"{entry.entry_id}_{key}")
+    assert entity_id, f"no {domain} entity {key}"
+    return hass.states.get(entity_id)
+
+
+async def refresh(hass: HomeAssistant, coordinator: GlinetCoordinator) -> None:
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+
+async def test_the_router_says_whether_it_is_on_line_and_through_what(hass: HomeAssistant, entry: MockConfigEntry,
+                                                                     coordinator: GlinetCoordinator) -> None:
+    internet = state(hass, "binary_sensor", entry, "internet")
+    assert (internet.state, internet.attributes["links"]) == ("on", ["wan"]), "every interface says online; only wan is up"
+    assert router_snapshot(coordinator)["wan"]["links"] == ["wan"], "and the panel says the same (it used to list them all)"
+
+
+async def test_the_wan_and_public_addresses(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    wan = state(hass, "sensor", entry, "wan_ip")
+    assert wan.state == "192.0.2.103", "without the /24"
+    assert (wan.attributes["gateway"], wan.attributes["dns"], wan.attributes["protocol"]) == ("192.0.2.1", ["192.0.2.1"], "dhcp")
+    assert state(hass, "sensor", entry, "public_ip").state == "198.51.100.7"
+
+
+async def test_the_public_address_is_read_every_ten_minutes(freezer: Any, hass: HomeAssistant, coordinator: GlinetCoordinator,
+                                                            world: RouterWorld) -> None:
+    before = world.count("network.get_available_address_list")
+    for _ in range(3):
+        await coordinator.async_refresh()
+    assert world.count("network.get_available_address_list") == before
+    freezer.tick(601)
+    await coordinator.async_refresh()
+    assert world.count("network.get_available_address_list") == before + 1
+
+
+async def test_each_port_shows_its_link_speed_under_its_printed_name(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    wan = state(hass, "sensor", entry, "port_wan_speed")
+    assert (float(wan.state), wan.attributes["duplex"], wan.attributes["used_as"]) == (100.0, "full", "wan")
+    assert "WAN" in wan.name and wan.attributes["unit_of_measurement"] == "Mbit/s"
+    lan1 = state(hass, "sensor", entry, "port_secondwan_speed")
+    assert (float(lan1.state), lan1.attributes["used_as"]) == (1000.0, "lan") and "LAN1" in lan1.name, "the WAN/LAN port, used as LAN"
+    lan4 = state(hass, "sensor", entry, "port_port4_speed")
+    assert float(lan4.state) == 0.0 and "LAN4" in lan4.name, "nothing plugged in"
+
+
+async def test_temperature_fan_load_and_memory(hass: HomeAssistant, entry: MockConfigEntry, coordinator: GlinetCoordinator,
+                                               router: MockRouter) -> None:
+    assert float(state(hass, "sensor", entry, "cpu_temperature").state) == 55.0
+    fan = state(hass, "sensor", entry, "fan_speed")
+    assert (float(fan.state), fan.attributes["running"]) == (0.0, False)
+    router.configure(fan_speed=2100, cpu_temperature=71)
+    await refresh(hass, coordinator)
+    fan = state(hass, "sensor", entry, "fan_speed")
+    assert (float(fan.state), fan.attributes["running"], fan.attributes["unit_of_measurement"]) == (2100.0, True, "rpm")
+    assert float(state(hass, "sensor", entry, "cpu_temperature").state) == 71.0
+    load = state(hass, "sensor", entry, "load")
+    assert (float(load.state), load.attributes["load_5"], load.attributes["load_15"]) == (0.5, 0.6, 0.55)
+    assert float(state(hass, "sensor", entry, "memory_used").state) == 76.4, "(total - free - cache) / total"
+
+
+async def test_the_boot_time_holds_still_and_follows_a_reboot(hass: HomeAssistant, entry: MockConfigEntry, coordinator: GlinetCoordinator,
+                                                              router: MockRouter) -> None:
+    first = coordinator.boot_time
+    assert first is not None and abs(first - router.boot) < 5
+    shown = datetime.fromisoformat(state(hass, "sensor", entry, "last_boot").state)
+    assert abs(shown.timestamp() - router.boot) < 5
+    router.boot -= 30  # the uptime reads 30 s longer: polling jitter, not a reboot
+    await refresh(hass, coordinator)
+    assert coordinator.boot_time == first
+    router.boot = time.time() - 60  # restarted a minute ago
+    await refresh(hass, coordinator)
+    assert abs(coordinator.boot_time - router.boot) < 5
+
+
+async def test_each_radio_shows_its_channel(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    five = state(hass, "sensor", entry, "radio_wifi1_channel")
+    assert (five.state, five.attributes["state"]) == ("36", "ready") and "5 GHz" in five.name
+    two = state(hass, "sensor", entry, "radio_wifi0_channel")
+    assert two.state == "11" and "2.4 GHz" in two.name
+
+
+@pytest.mark.parametrize(
+    ("status", "expected", "address"),
+    [(3, "connected", "100.64.0.1"), (1, "needs_login", STATE_UNKNOWN), (2, "needs_approval", STATE_UNKNOWN),
+     (4, "connecting", STATE_UNKNOWN), (0, "off", STATE_UNKNOWN), (9, "unknown", STATE_UNKNOWN)],
+)
+async def test_tailscale(hass: HomeAssistant, entry: MockConfigEntry, coordinator: GlinetCoordinator, router: MockRouter,
+                         status: int, expected: str, address: str) -> None:
+    router.configure(tailscale_status=status)
+    await refresh(hass, coordinator)
+    assert state(hass, "sensor", entry, "tailscale_status").state == expected
+    assert state(hass, "sensor", entry, "tailscale_ip").state == address
+
+
+async def test_each_device_shows_how_it_is_connected(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    for mac, kind in {MAC0: "wired", MAC1: "wifi_2_4", MAC2: "wifi_5", MAC3: "guest_5"}.items():
+        assert state(hass, "sensor", entry, f"{mac}_connection").state == kind
+    online = state(hass, "sensor", entry, "connected_clients")
+    assert online.state == "4"
+    assert {k: online.attributes.get(k) for k in ("wired", "wifi_2_4", "wifi_5", "guest_5")} == {
+        "wired": 2, "wifi_2_4": 1, "wifi_5": None, "guest_5": 1}, "only the online ones, and no zero entries"
+
+
+@pytest.mark.parametrize(
+    ("iface", "kind"),
+    [("cable", "wired"), ("2.4G", "wifi_2_4"), ("5G", "wifi_5"), ("6G", "wifi_6"), ("2.4G_Guest", "guest_2_4"), ("5G_Guest", "guest_5"),
+     ("6G_Guest", "guest_6"), ("MLO", "mlo"), ("2.4G_IoT", "iot"), ("something new", "other"), ("", None), (None, None)],
+)
+def test_connection_kinds(iface: Any, kind: str | None) -> None:
+    from custom_components.woow_glinet.sensor import CONNECTION_KINDS, connection_kind
+
+    assert connection_kind(iface) == kind
+    assert kind is None or kind in CONNECTION_KINDS
+
+
+async def test_the_ip_address_says_whether_it_is_fixed(hass: HomeAssistant, entry: MockConfigEntry, coordinator: GlinetCoordinator,
+                                                       router: MockRouter) -> None:
+    assert state(hass, "sensor", entry, f"{MAC1}_ip").attributes["fixed"] is False
+    await with_bind(coordinator, router)
+    await hass.async_block_till_done()
+    assert state(hass, "sensor", entry, f"{MAC1}_ip").attributes["fixed"] is True, "the reservation's lower-case MAC still matches"
+
+
+async def test_online_since_and_the_totals(entity_registry_enabled_by_default: None, hass: HomeAssistant, entry: MockConfigEntry,
+                                           coordinator: GlinetCoordinator, router: MockRouter) -> None:
+    since = datetime.fromisoformat(state(hass, "sensor", entry, f"{MAC0}_online_since").state)
+    assert abs(since.timestamp() - (router.clients[0]["online_time"] + coordinator.clock_skew)) < 2
+    assert state(hass, "sensor", entry, f"{MAC2}_online_since").state == STATE_UNKNOWN, "offline"
+    down = state(hass, "sensor", entry, f"{MAC0}_total_rx")
+    assert down.attributes["unit_of_measurement"] == "GB"
+    assert abs(float(down.state) - int(router.clients[0]["total_rx"]) / 1e9) < 0.01
+    up = state(hass, "sensor", entry, f"{MAC0}_total_tx")
+    assert abs(float(up.state) - int(router.clients[0]["total_tx"]) / 1e9) < 0.01
+
+
+async def test_a_failing_sensor_only_call_leaves_the_rest_alone(hass: HomeAssistant, entry: MockConfigEntry, coordinator: GlinetCoordinator,
+                                                                router: MockRouter) -> None:
+    router.configure(error_methods={"fan.get_status": (-32603, "Internal error"), "cable.get_status": (-32603, "Internal error")})
+    await refresh(hass, coordinator)
+    assert coordinator.last_update_success
+    assert state(hass, "sensor", entry, "fan_speed").state == STATE_UNKNOWN
+    assert state(hass, "sensor", entry, "wan_ip").state == STATE_UNKNOWN
+    assert state(hass, "sensor", entry, f"{MAC0}_ip").state == "192.168.8.10", "everything else is read as before"
+    router.configure(error_methods={})
+    await refresh(hass, coordinator)
+    assert state(hass, "sensor", entry, "wan_ip").state == "192.0.2.103"
+
+
+async def test_a_sensor_whose_data_comes_later_is_added_then(hass: HomeAssistant, setup_router: SetupRouter, world: RouterWorld) -> None:
+    router = world.add("192.0.2.30", model="be6500")
+    router.configure(error_methods={"fan.get_status": (-32603, "Internal error")})
+    entry = await setup_router("192.0.2.30", router=router)
+    registry = er.async_get(hass)
+    assert registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_fan_speed") is None
+    router.configure(error_methods={})
+    await refresh(hass, entry.runtime_data.coordinator)
+    assert registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_fan_speed") is not None
+
+
+async def test_firmware_without_the_extra_data_gets_no_such_sensors_and_is_asked_once(hass: HomeAssistant, setup_router: SetupRouter,
+                                                                                      world: RouterWorld) -> None:
+    """The default (GL-SFT1200) model has none of the sensor-only methods."""
+    entry = await setup_router(HOST2)
+    coordinator = entry.runtime_data.coordinator
+    e = entry.entry_id
+    ids = {x.unique_id for x in er.async_entries_for_config_entry(er.async_get(hass), e)}
+    for key in ("wan_ip", "public_ip", "cpu_temperature", "fan_speed", "tailscale_status", "tailscale_ip", "port_wan_speed",
+                "radio_wifi0_channel"):
+        assert f"{e}_{key}" not in ids, key
+    assert {f"{e}_load", f"{e}_memory_used", f"{e}_last_boot", f"{e}_internet"} <= ids, "these come from system.get_status"
+    await coordinator.async_refresh()
+    await coordinator.async_refresh()
+    assert world.count("fan.get_status", HOST2) == 1, "a method the firmware does not have is asked once"
+    assert "fan.get_status" in coordinator.missing and "fan.get_status" not in coordinator.unsupported
+
+
+async def test_odd_sensor_data_is_taken_for_what_it_is(hass: HomeAssistant, setup_router: SetupRouter, world: RouterWorld) -> None:
+    """No port labels, a nameless port and radio, Lua's [] for an empty table, a port that goes away."""
+    router = world.add("192.0.2.30", model="be6500")
+    override(router, "cable.get_ports_config", lambda p: {"ports": []})
+    override(router, "cable.get_ports_status", lambda p: {"ports": [{"name": "wan", "speed": 1000}, {"speed": 10}, {"name": ""}]})
+    override(router, "wifi.get_status", lambda p: {"res": [{"band": "5g", "channel": 36}, {"name": "wifi0", "band": "2g", "channel": 6}]})
+    entry = await setup_router("192.0.2.30", router=router)
+    coordinator = entry.runtime_data.coordinator
+    wan = state(hass, "sensor", entry, "port_wan_speed")
+    assert float(wan.state) == 1000.0 and "wan" in wan.name, "no label: the port's own name"
+    assert [p["name"] for p in coordinator.data.ports] == ["wan"], "nameless ports are left out"
+    assert [r.get("name") for r in coordinator.data.radios] == [None, "wifi0"]
+    assert state(hass, "sensor", entry, "radio_wifi0_channel").state == "6"
+    override(router, "wifi.get_status", lambda p: [])  # Lua serialises an empty table as []
+    override(router, "cable.get_ports_status", lambda p: {"ports": []})
+    await refresh(hass, coordinator)
+    assert coordinator.data.radios == []
+    assert state(hass, "sensor", entry, "port_wan_speed").state == "unavailable", "the port is gone"
+    assert state(hass, "sensor", entry, "radio_wifi0_channel").state == "unavailable"
+
+
+async def test_a_refused_login_during_a_sensor_only_call_still_asks_for_new_credentials(hass: HomeAssistant, entry: MockConfigEntry,
+                                                                                       coordinator: GlinetCoordinator,
+                                                                                       router: MockRouter) -> None:
+    def password_changed_meanwhile(params: dict) -> dict:
+        router.configure(password="changed-on-the-router")  # ends every session too
+        raise RpcError(-1, "Access denied")
+
+    override(router, "cable.get_status", password_changed_meanwhile)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert coordinator.auth_failed is True
+    assert any(flow["context"]["source"] == "reauth" for flow in hass.config_entries.flow.async_progress()), "re-authentication starts"

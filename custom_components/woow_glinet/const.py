@@ -15,6 +15,7 @@ DEFAULT_SCHEME = "https"
 DEFAULT_VERIFY_SSL = False
 
 UPDATE_INTERVAL = timedelta(seconds=30)
+ADDRESSES_INTERVAL = 600  # s between reads of the public address (network.get_available_address_list)
 
 BLACKLIST_MODE = "black"
 WHITELIST_MODE = "white"

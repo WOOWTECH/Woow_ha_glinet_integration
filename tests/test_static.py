@@ -142,7 +142,7 @@ def test_entity_translations_cover_what_the_platforms_use() -> None:
     """Every `translation_key` in the platform modules has a name in both languages (the registry-based check
     in test_platforms.py covers what is created at run time; this one catches entities not created by the mock)."""
     keys: dict[str, set[str]] = {}
-    for platform in ("sensor", "switch", "button", "text", "device_tracker", "entity"):
+    for platform in ("sensor", "binary_sensor", "switch", "button", "text", "device_tracker", "entity"):
         tree = ast.parse((PACKAGE / f"{platform}.py").read_text(encoding="utf-8"))
         found = set()
         for node in ast.walk(tree):
@@ -297,7 +297,7 @@ def test_every_module_imports_cleanly(module: str) -> None:
 
 def test_the_module_list_is_what_we_think() -> None:
     expected = {
-        "__init__", "actions", "activity", "api", "button", "config_flow", "const", "coordinator", "device", "device_tracker",
+        "__init__", "actions", "activity", "api", "binary_sensor", "button", "config_flow", "const", "coordinator", "device", "device_tracker",
         "diagnostics", "entity", "feed", "history", "panel", "sanitize", "sensor", "services", "switch", "text", "websocket_api",
     }  # fmt: skip
     assert set(MODULES) == expected, f"new/removed modules: {set(MODULES) ^ expected} (add tests for them)"

@@ -16,6 +16,12 @@ blocking, static IP leases — all through the router's official `/rpc` JSON-RPC
   see Known limitations)
 - **Device names**: the `set_client_name` service, or "Rename…" in the panel, saves a device's name on the router;
   Home Assistant's device name follows
+- **Per-device details**: IP address (an attribute says whether it is a fixed one), connection (wired / Wi-Fi 2.4 / 5 GHz /
+  guest …); disabled until you enable them: online since, total downloaded / uploaded
+- **Router status**: whether it is on line (and through which interface), load, memory used, last boot; where the firmware
+  reports them also the WAN IP (gateway and DNS as attributes), the public IP, each Ethernet port's link speed (named as
+  printed on the case: WAN, LAN1 …), CPU temperature, fan speed, each band's current channel, Tailscale status and IP.
+  Data the firmware does not have gets no entity
 - **Reboot**
 - **Admin panel**: a dedicated "WOOW GL.iNet" sidebar page, built the same way as WOOW Serial and WOOW CAN
   (see the next section)
@@ -106,7 +112,8 @@ A device is named in Home Assistant after the name set on the router (in the rou
   not need it: an administrator presses "Show current password" and the password is read from the router then.
   When upgrading from 0.3.x, the old password states are still in the history database; `recorder.purge_entities`
   removes them.
-- Every known device gets 4 entities (upload / download speed, presence, block switch) plus a device, including the
+- Every known device gets 9 entities (upload / download speed, IP address, connection, presence, block switch, and,
+  disabled until enabled, online since and total downloaded / uploaded) plus a device, including the
   offline ones the router remembers; a site with hundreds of devices gets a long entity list. Disable what you do not
   need under Settings → Devices & services → Entities (turn off "Enable newly added entities" in the integration's
   System options to keep newly discovered devices quiet). After the router is switched to AP mode the per-device entities stay in the

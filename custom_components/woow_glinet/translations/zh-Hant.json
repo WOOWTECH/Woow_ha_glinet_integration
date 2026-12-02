@@ -77,7 +77,39 @@
         "name": "韌體版本"
       },
       "connected_clients": {
-        "name": "連線裝置數"
+        "name": "連線裝置數",
+        "state_attributes": {
+          "wired": {
+            "name": "有線"
+          },
+          "wifi_2_4": {
+            "name": "無線 2.4 GHz"
+          },
+          "wifi_5": {
+            "name": "無線 5 GHz"
+          },
+          "wifi_6": {
+            "name": "無線 6 GHz"
+          },
+          "guest_2_4": {
+            "name": "訪客 2.4 GHz"
+          },
+          "guest_5": {
+            "name": "訪客 5 GHz"
+          },
+          "guest_6": {
+            "name": "訪客 6 GHz"
+          },
+          "iot": {
+            "name": "IoT 網路"
+          },
+          "mlo": {
+            "name": "無線多頻（MLO）"
+          },
+          "other": {
+            "name": "其他"
+          }
+        }
       },
       "wan_download": {
         "name": "WAN 下載速度"
@@ -90,6 +122,116 @@
       },
       "client_upload": {
         "name": "上傳速度"
+      },
+      "client_ip": {
+        "name": "IP 位址",
+        "state_attributes": {
+          "fixed": {
+            "name": "固定 IP"
+          }
+        }
+      },
+      "client_connection": {
+        "name": "連線方式",
+        "state": {
+          "wired": "有線",
+          "wifi_2_4": "無線 2.4 GHz",
+          "wifi_5": "無線 5 GHz",
+          "wifi_6": "無線 6 GHz",
+          "guest_2_4": "訪客 2.4 GHz",
+          "guest_5": "訪客 5 GHz",
+          "guest_6": "訪客 6 GHz",
+          "iot": "IoT 網路",
+          "mlo": "無線多頻（MLO）",
+          "other": "其他"
+        }
+      },
+      "client_online_since": {
+        "name": "上線時間"
+      },
+      "client_total_download": {
+        "name": "累計下載量"
+      },
+      "client_total_upload": {
+        "name": "累計上傳量"
+      },
+      "wan_ip": {
+        "name": "WAN IP 位址",
+        "state_attributes": {
+          "gateway": {
+            "name": "閘道"
+          },
+          "dns": {
+            "name": "DNS 伺服器"
+          },
+          "protocol": {
+            "name": "連線類型"
+          }
+        }
+      },
+      "public_ip": {
+        "name": "對外 IP 位址"
+      },
+      "port_speed": {
+        "name": "{port} 網孔速度",
+        "state_attributes": {
+          "duplex": {
+            "name": "雙工"
+          },
+          "used_as": {
+            "name": "用途"
+          }
+        }
+      },
+      "cpu_temperature": {
+        "name": "CPU 溫度"
+      },
+      "fan_speed": {
+        "name": "風扇轉速",
+        "state_attributes": {
+          "running": {
+            "name": "運轉中"
+          }
+        }
+      },
+      "load": {
+        "name": "系統負載",
+        "state_attributes": {
+          "load_5": {
+            "name": "5 分鐘負載"
+          },
+          "load_15": {
+            "name": "15 分鐘負載"
+          }
+        }
+      },
+      "memory_used": {
+        "name": "記憶體使用率"
+      },
+      "last_boot": {
+        "name": "上次開機"
+      },
+      "radio_channel": {
+        "name": "{band} 頻道",
+        "state_attributes": {
+          "state": {
+            "name": "狀態"
+          }
+        }
+      },
+      "tailscale_status": {
+        "name": "Tailscale 狀態",
+        "state": {
+          "off": "未啟用",
+          "needs_login": "需要登入",
+          "needs_approval": "等待核准",
+          "connected": "已連線",
+          "connecting": "連線中",
+          "unknown": "未知"
+        }
+      },
+      "tailscale_ip": {
+        "name": "Tailscale IP 位址"
       }
     },
     "switch": {
@@ -111,6 +253,16 @@
     "button": {
       "reboot": {
         "name": "重新開機"
+      }
+    },
+    "binary_sensor": {
+      "internet": {
+        "name": "網際網路",
+        "state_attributes": {
+          "links": {
+            "name": "使用中的連線"
+          }
+        }
       }
     }
   }

@@ -9,7 +9,10 @@ as a real router of one of two models (`model=`):
   * "be6500": a GL-BE6500 (Flint 3e) on 4.9.2, checked against one on 2026-12-02: SHA-256 crypt login (alg 5),
     Wi-Fi interfaces wifi2g/guest2g/iot2g and wifi5g/guest5g/iot5g, a "5G_Guest" client, reservations listed as
     {mac (lower case), ip, tag}, lan.remove_static_bind working with {mac, mode: 0}, and clients.set_info
-    {mac, alias, class} renaming a client (and its reservation).
+    {mac, alias, class} renaming a client (and its reservation). Also what the extra sensors read there: the WAN address
+    (cable.get_status), the port links (cable.get_ports_status / get_ports_config), the public address
+    (network.get_available_address_list), the fan, the radios (wifi.get_status), Tailscale, the CPU temperature, and a
+    network list where every interface says "online" but only the one in use is "up".
 
 Three ways to use it:
   * import MockRouter and call .handle(payload) in-process (the pytest suite does);
@@ -108,6 +111,11 @@ class MockRouter:
         self.white_mac: list[str] = []
         self.blacklist_mode = "black"
         self.static_binds: list[dict[str, str]] = []
+        # GL-BE6500 only: what the extra sensors read
+        self.fan_speed = 0
+        self.tailscale_status = 3  # 1 needs login, 2 needs approval in the admin console, 3 connected, 4 connecting
+        self.cpu_temperature = 55
+        self.wan_link_speed = 100
         self.clients: list[dict[str, Any]] = []
         self.set_clients(clients)
         self._build_wifi()
@@ -127,6 +135,27 @@ class MockRouter:
         if model == "be6500":
             self.methods["lan.remove_static_bind"] = self.lan_remove_static_bind_be6500
             self.methods["clients.set_info"] = self.clients_set_info
+            self.methods.update({
+                "cable.get_status": lambda p: {
+                    "protocol": "dhcp", "status": 1, "mode": 0, "secondwan": {"status": 0, "mode": 1, "protocol": "dhcp"},
+                    "usbwan": {"err_msg": "Unsupported features!", "err_code": -4},
+                    "ipv4": {"ip": "192.0.2.103/24", "gateway": "192.0.2.1", "dns": ["192.0.2.1"]}},
+                "cable.get_ports_status": lambda p: {"ports": [{"speed": self.wan_link_speed, "name": "wan", "duplex": "full"},
+                                                               {"speed": 1000, "name": "secondwan", "duplex": "full"},
+                                                               {"name": "port6"}, {"name": "port5"}, {"name": "port4"}]},
+                "cable.get_ports_config": lambda p: {"ports": [
+                    {"name": "wan", "silk": "WAN", "mode": "wan", "default_mode": "wan"},
+                    {"name": "secondwan", "silk": "LAN1", "mode": "lan", "default_mode": "wan"},
+                    {"name": "port6", "silk": "LAN2", "mode": "lan"}, {"name": "port5", "silk": "LAN3", "mode": "lan"},
+                    {"name": "port4", "silk": "LAN4", "mode": "lan"}]},
+                "network.get_available_address_list": lambda p: {"wan_ip": ["192.0.2.103"], "domain": ["mock.glddns.com"],
+                                                                 "pub_ip": ["198.51.100.7"]},
+                "fan.get_status": lambda p: {"speed": self.fan_speed, "status": self.fan_speed > 0},
+                "wifi.get_status": lambda p: {"res": [{"state": "ready", "band": "5g", "name": "wifi1", "channel": 36},
+                                                      {"state": "ready", "band": "2g", "name": "wifi0", "channel": 11}]},
+                "tailscale.get_status": lambda p: {"status": self.tailscale_status, "login_name": "mock@example.com", "dns": [],
+                                                   "address_v4": "100.64.0.1" if self.tailscale_status == 3 else ""},
+            })
 
     # ---------------------------------------------------------------- steering
     def configure(self, **kw: Any) -> None:
@@ -161,7 +190,8 @@ class MockRouter:
                 elif key == "static_binds":
                     self.static_binds = [dict(b) for b in value]
                 elif key in {"latency", "fail_rate", "dark_style", "malformed", "reboot_seconds", "reboot_style",
-                             "wifi_apply_seconds", "firmware", "session_ttl", "nonce_ttl", "blacklist_mode"}:
+                             "wifi_apply_seconds", "firmware", "session_ttl", "nonce_ttl", "blacklist_mode",
+                             "fan_speed", "tailscale_status", "cpu_temperature", "wan_link_speed"}:
                     setattr(self, key, value)
                 else:
                     raise ValueError(f"unknown setting {key}")
@@ -324,16 +354,23 @@ class MockRouter:
                  **({"iot": i["iot"]} if "iot" in i else {})}
                 for b in self.bands for i in b["ifaces"]]
         online = [c for c in self.clients if c["online"]]
+        uplink = "wan" if self.mode == "router" else "wwan"
+        if self.model == "be6500":  # every interface says "online"; only the one in use is "up"
+            network = [{"online": True, "up": n == uplink, "interface": n}
+                       for n in ("tethering", "wan6", "wwan6", "tethering6", "wwan", "secondwan", "wan", "secondwan6")]
+        else:
+            network = ([{"online": False, "up": False, "interface": n} for n in ("modem_1_1_2", "tethering", "wan6", "wwan")]
+                       + [{"online": True, "up": True, "interface": uplink}])
         return {
-            "network": [{"online": False, "up": False, "interface": n} for n in ("modem_1_1_2", "tethering", "wan6", "wwan")]
-                       + [{"online": True, "up": True, "interface": "wan" if self.mode == "router" else "wwan"}],
+            "network": network,
             "wifi": wifi, "service": [{"name": "wgserver", "status": 0}, {"name": "ovpnserver", "status": 0}],
             "client": [{"wireless_total": sum(1 for c in online if c["iface"] != "cable"),
                         "cable_total": sum(1 for c in online if c["iface"] == "cable")}],
             "system": {"uptime": now - self.boot, "load_average": [0.5, 0.6, 0.55], "lan_ip": "192.168.8.1",
                        "lan_netmask": "255.255.255.0", "mode": MODE_CODES.get(self.mode, 0), "timestamp": int(now),
                        "memory_total": 121548800, "memory_free": 21835776, "memory_buff_cache": 6815744,
-                       "flash_total": 134217728, "flash_free": 85434368, "qos_enabled": False},
+                       "flash_total": 134217728, "flash_free": 85434368, "qos_enabled": False,
+                       **({"cpu": {"temperature": self.cpu_temperature}} if self.model == "be6500" else {})},
         }
 
     def system_reboot(self, p: dict) -> Any:

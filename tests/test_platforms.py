@@ -51,14 +51,18 @@ def expected_unique_ids(entry: MockConfigEntry, ifaces: list[str], macs: list[st
     """The identity of every entity of a router: change one and users lose their entity history and customisations."""
     e = entry.entry_id
     ids = {("sensor", f"{e}_mode"), ("sensor", f"{e}_firmware_version"), ("button", f"{e}_reboot")}
+    # from system.get_status, so on every firmware (the extra ones only some firmware has are in test_be6500.py)
+    ids |= {("sensor", f"{e}_load"), ("sensor", f"{e}_memory_used"), ("sensor", f"{e}_last_boot")}
     for name in ifaces:
         ids |= {("switch", f"{e}_wifi_{name}"), ("text", f"{e}_wifi_{name}_ssid"), ("text", f"{e}_wifi_{name}_key")}
     if router_mode:
-        ids |= {("sensor", f"{e}_wan_speed_rx"), ("sensor", f"{e}_wan_speed_tx"), ("sensor", f"{e}_connected_clients")}
+        ids |= {("sensor", f"{e}_wan_speed_rx"), ("sensor", f"{e}_wan_speed_tx"), ("sensor", f"{e}_connected_clients"),
+                ("binary_sensor", f"{e}_internet")}
         for mac in macs:
             ids |= {
-                ("sensor", f"{e}_{mac}_rx"), ("sensor", f"{e}_{mac}_tx"), ("switch", f"{e}_{mac}_blocked"),
-                ("device_tracker", f"{e}_{mac}_tracker"),
+                ("sensor", f"{e}_{mac}_rx"), ("sensor", f"{e}_{mac}_tx"), ("sensor", f"{e}_{mac}_ip"), ("sensor", f"{e}_{mac}_connection"),
+                ("sensor", f"{e}_{mac}_online_since"), ("sensor", f"{e}_{mac}_total_rx"), ("sensor", f"{e}_{mac}_total_tx"),
+                ("switch", f"{e}_{mac}_blocked"), ("device_tracker", f"{e}_{mac}_tracker"),
             }  # fmt: skip
     return ids
 
@@ -67,7 +71,7 @@ def expected_unique_ids(entry: MockConfigEntry, ifaces: list[str], macs: list[st
 async def test_router_mode_creates_every_expected_entity(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     actual = {(e.domain, e.unique_id) for e in registry_entries(hass, entry)}
     assert actual == expected_unique_ids(entry, IFACES, MACS)
-    assert len(actual) == 3 + 3 + 4 * 3 + 6 * 4, "3 router sensors + reboot-level, 3 WAN/client-count entities, 12 Wi-Fi entities, 24 per-client"
+    assert len(actual) == 6 + 4 + 4 * 3 + 6 * 9, "6 router-level, 4 WAN/internet/client-count entities, 12 Wi-Fi entities, 54 per-client"
 
 
 async def test_the_unique_ids_are_exactly_these(hass: HomeAssistant, entry: MockConfigEntry) -> None:
@@ -79,12 +83,14 @@ async def test_the_unique_ids_are_exactly_these(hass: HomeAssistant, entry: Mock
         return {u for d, u in live if d == domain}
 
     assert of("sensor") == (
-        {f"{e}_mode", f"{e}_firmware_version", f"{e}_wan_speed_rx", f"{e}_wan_speed_tx", f"{e}_connected_clients"}
-        | {f"{e}_{mac}_{d}" for mac in MACS for d in ("rx", "tx")}
+        {f"{e}_mode", f"{e}_firmware_version", f"{e}_wan_speed_rx", f"{e}_wan_speed_tx", f"{e}_connected_clients",
+         f"{e}_load", f"{e}_memory_used", f"{e}_last_boot"}
+        | {f"{e}_{mac}_{d}" for mac in MACS for d in ("rx", "tx", "ip", "connection", "online_since", "total_rx", "total_tx")}
     )
     assert of("switch") == {f"{e}_wifi_{n}" for n in IFACES} | {f"{e}_{mac}_blocked" for mac in MACS}
     assert of("text") == {f"{e}_wifi_{n}_{field}" for n in IFACES for field in ("ssid", "key")}
     assert of("button") == {f"{e}_reboot"}
+    assert of("binary_sensor") == {f"{e}_internet"}
     assert of("device_tracker") == {f"{e}_{mac}_tracker" for mac in MACS}, "scoped to the router, so two routers can both know a device"
 
 
@@ -718,7 +724,11 @@ async def test_a_router_with_hundreds_of_remembered_clients(hass: HomeAssistant,
     entries = registry_entries(hass, entry)
 
     assert len([e for e in entries if e.domain == "device_tracker"]) == 300
-    assert len([e for e in entries if e.domain == "sensor" and e.unique_id.endswith(("_rx", "_tx")) and ":" in e.unique_id]) == 600
+    speeds = [e for e in entries if e.domain == "sensor" and e.unique_id.endswith(("_rx", "_tx")) and ":" in e.unique_id and "_total_" not in e.unique_id]
+    assert len(speeds) == 600
+    totals = [e for e in entries if e.domain == "sensor" and "_total_" in e.unique_id]
+    assert len(totals) == 600 and all(e.disabled_by is not None for e in totals), "the per-device totals start disabled"
+    assert all(e.disabled_by is not None for e in entries if e.unique_id.endswith("_online_since"))
     assert len([e for e in entries if e.domain == "switch" and e.unique_id.endswith("_blocked")]) == 300
     assert len(list(dr.async_get(hass).devices)) == 301, "the router and one device per client"
     assert len(coordinator.history.clients) <= HISTORY_CLIENTS_MAX, "the in-memory history stays bounded"
@@ -739,3 +749,36 @@ async def test_odd_wifi_interface_lists_do_not_break_the_wifi_platforms(hass: Ho
     entry = await setup_router(HOST2, router=router)
     assert state_of(hass, "sensor", f"{entry.entry_id}_mode").state == "router", "(the rest of the router is fine)"
     assert "Error while setting up" not in caplog.text
+
+
+# ===================================================================================== the IP address of each device
+async def test_each_device_shows_its_ip_address(hass: HomeAssistant, entry: MockConfigEntry, router: MockRouter) -> None:
+    e = entry.entry_id
+    for index, mac in enumerate(MACS):
+        assert state_of(hass, "sensor", f"{e}_{mac}_ip").state == router.clients[index]["ip"]
+    registry = er.async_get(hass)
+    item = registry.async_get(entity_id(hass, "sensor", f"{e}_{MACS[0]}_ip"))
+    assert item.translation_key == "client_ip" and item.has_entity_name
+    assert item.entity_category is None, "shown with the device's speeds, not tucked away under Diagnostic"
+    device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, f"client_{MACS[0]}"), e)
+    assert item.device_id == device.id, "it is an entity of the device, like its speeds"
+
+
+async def test_the_ip_address_follows_the_router(hass: HomeAssistant, entry: MockConfigEntry, coordinator: GlinetCoordinator,
+                                                 router: MockRouter) -> None:
+    e = entry.entry_id
+    router.clients[1]["ip"] = "192.168.8.99"
+    router.clients[2]["ip"] = ""  # the router lists a client it no longer has an address for
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert state_of(hass, "sensor", f"{e}_{MACS[1]}_ip").state == "192.168.8.99"
+    assert state_of(hass, "sensor", f"{e}_{MACS[2]}_ip").state == STATE_UNKNOWN
+    assert state_of(hass, "sensor", f"{e}_{MACS[5]}_ip").state == router.clients[5]["ip"], "an offline device keeps its last address"
+
+
+async def test_the_ip_address_of_a_device_the_router_forgot_is_unavailable(hass: HomeAssistant, entry: MockConfigEntry,
+                                                                         coordinator: GlinetCoordinator, router: MockRouter) -> None:
+    router.clients = [c for c in router.clients if c["mac"] != MACS[5]]
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert state_of(hass, "sensor", f"{entry.entry_id}_{MACS[5]}_ip").state == STATE_UNAVAILABLE

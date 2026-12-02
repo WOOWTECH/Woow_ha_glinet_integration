@@ -25,6 +25,12 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
+def internet_links(status: dict[str, Any]) -> list[str]:
+    """The interfaces the router is on line through. "online" alone is not enough: a GL-BE6500 says it of every interface
+    it has (tethering, the second WAN ...) and marks the one in use "up"; an interface without "up" goes by "online"."""
+    return [str(n.get("interface")) for n in dicts(status.get("network")) if n.get("online") and n.get("up", True)]
+
+
 def _static_by_mac(binds: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return {str(b.get("mac", "")).upper(): b for b in binds}
 
@@ -62,7 +68,7 @@ def router_snapshot(coordinator: GlinetCoordinator, with_history: bool = False) 
     status = data.system or {}
     system = status.get("system") if isinstance(status.get("system"), dict) else {}
     wifi_up = {w.get("name"): bool(w.get("up")) for w in dicts(status.get("wifi"))}
-    online_links = [n.get("interface") for n in dicts(status.get("network")) if n.get("online")]
+    online_links = internet_links(status)
     stations = (dicts(status.get("client")) or [{}])[0]
     statics = _static_by_mac(data.static_binds)
     snapshot: dict[str, Any] = {

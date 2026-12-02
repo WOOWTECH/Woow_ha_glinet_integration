@@ -16,7 +16,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .actions import GlinetActions
 from .api import METHOD_NOT_FOUND, GlinetApiError, GlinetClient, GlinetInvalidAuth
-from .const import DOMAIN, MODE_ROUTER, UPDATE_INTERVAL
+from .const import ADDRESSES_INTERVAL, DOMAIN, MODE_ROUTER, UPDATE_INTERVAL
 from .device import router_device_info
 from .history import TrafficHistory
 from .sanitize import dicts, strings
@@ -58,6 +58,13 @@ class GlinetData:
     device_info: dict[str, Any] = field(default_factory=dict)
     mode: str = MODE_ROUTER
     system: dict[str, Any] = field(default_factory=dict)  # system.get_status: uptime, load, memory, WAN link ...
+    # Only for sensors, and not on every firmware (empty when the router does not have it):
+    wan_status: dict[str, Any] = field(default_factory=dict)  # cable.get_status: WAN address, gateway, DNS
+    ports: list[dict[str, Any]] = field(default_factory=list)  # cable.get_ports_status, with each port's printed label
+    addresses: dict[str, Any] = field(default_factory=dict)  # network.get_available_address_list: the public address
+    fan: dict[str, Any] = field(default_factory=dict)  # fan.get_status
+    radios: list[dict[str, Any]] = field(default_factory=list)  # wifi.get_status: each radio's channel
+    tailscale: dict[str, Any] = field(default_factory=dict)  # tailscale.get_status
 
 
 class GlinetCoordinator(DataUpdateCoordinator[GlinetData]):
@@ -86,6 +93,13 @@ class GlinetCoordinator(DataUpdateCoordinator[GlinetData]):
         self._setup_mode: str | None = None  # the mode the entities were built for
         self._reload_scheduled = False
         self.router_device_id: str | None = None  # the router's device registry id; client devices hang under it
+        # "object.method" names of the sensor-only calls this firmware does not have: not asked again until a reload
+        # (kept apart from `unsupported`, which switches panel features off)
+        self.missing: set[str] = set()
+        self.boot_time: float | None = None  # when the router started, in this host's clock
+        self._port_config: dict[str, dict[str, Any]] | None = None  # cable.get_ports_config by port name (printed labels)
+        self._addresses: dict[str, Any] = {}
+        self._addresses_at: float | None = None
 
     async def _fetch(self, obj: str, method: str, default: Any) -> Any:
         """One router call; a method the firmware does not have gives `default` (once logged), other errors raise."""
@@ -104,6 +118,60 @@ class GlinetCoordinator(DataUpdateCoordinator[GlinetData]):
             # Lua serialises an empty table as [], so "nothing" can arrive as a list
             return default
         return result
+
+    async def _optional(self, obj: str, method: str, default: Any) -> Any:
+        """A call only some sensors need: if it fails (other than a refused login), those sensors go without, not the poll."""
+        key = f"{obj}.{method}"
+        if key in self.missing:
+            return default
+        try:
+            result = await self.client.call(obj, method)
+        except GlinetInvalidAuth:
+            raise
+        except GlinetApiError as err:
+            if err.code == METHOD_NOT_FOUND:
+                self.missing.add(key)
+                _LOGGER.debug("這台路由器的韌體沒有 %s，用到它的感測器不建立", key)
+            else:
+                _LOGGER.debug("讀取 %s 失敗（只影響用到它的感測器）：%s", key, err)
+            return default
+        if result is None or (isinstance(default, dict) and not isinstance(result, dict)):
+            return default
+        return result
+
+    async def _async_ports(self) -> list[dict[str, Any]]:
+        """Each Ethernet port's link, with the label printed next to it (WAN, LAN1 ...) and what it is used as."""
+        status = dicts((await self._optional("cable", "get_ports_status", {})).get("ports"))
+        if status and self._port_config is None:  # the labels do not change: read them once
+            config = dicts((await self._optional("cable", "get_ports_config", {})).get("ports"))
+            if config:
+                self._port_config = {str(p.get("name")): p for p in config}
+        labels = self._port_config or {}
+        ports = []
+        for port in status:
+            name = port.get("name")
+            if not isinstance(name, str) or not name:
+                continue
+            config = labels.get(name, {})
+            ports.append({**port, "label": config.get("silk") or name, "mode": config.get("mode")})
+        return ports
+
+    async def _async_addresses(self) -> dict[str, Any]:
+        """The public address changes rarely, and finding it may make the router ask outside: every ADDRESSES_INTERVAL."""
+        now = time.monotonic()
+        if self._addresses_at is None or now - self._addresses_at >= ADDRESSES_INTERVAL:
+            self._addresses = await self._optional("network", "get_available_address_list", {})
+            self._addresses_at = now
+        return self._addresses
+
+    def _note_boot_time(self, system: dict[str, Any]) -> None:
+        """Boot time = now - uptime, kept steady: moves only for a real reboot, not for a second of polling jitter."""
+        try:
+            boot = time.time() - float(system["uptime"])
+        except (KeyError, TypeError, ValueError):
+            return
+        if math.isfinite(boot) and (self.boot_time is None or abs(boot - self.boot_time) > 120):
+            self.boot_time = boot
 
     def _credentials_rejected(self) -> None:
         """Stop polling and ask for new credentials, instead of hammering the router with a wrong password."""
@@ -169,6 +237,14 @@ class GlinetCoordinator(DataUpdateCoordinator[GlinetData]):
                 self.clock_skew = skew
         except (KeyError, TypeError, ValueError):
             pass  # no usable clock: "online since" falls back to the last skew
+        self._note_boot_time(system.get("system") or {})
+
+        wan_status = await self._optional("cable", "get_status", {})
+        ports = await self._async_ports()
+        addresses = await self._async_addresses()
+        fan = await self._optional("fan", "get_status", {})
+        radios = dicts((await self._optional("wifi", "get_status", {})).get("res"))
+        tailscale = await self._optional("tailscale", "get_status", {})
 
         clients = _with_mac(clients_res.get("clients"))
         if self.mode == MODE_ROUTER:
@@ -189,6 +265,12 @@ class GlinetCoordinator(DataUpdateCoordinator[GlinetData]):
             device_info=self.device_info,
             mode=self.mode,
             system=system,
+            wan_status=wan_status,
+            ports=ports,
+            addresses=addresses,
+            fan=fan,
+            radios=radios,
+            tailscale=tailscale,
         )
 
     async def async_live_poll(self) -> tuple[dict[str, Any], list[dict[str, Any]]]:
