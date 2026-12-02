@@ -12,8 +12,10 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResu
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import aiohttp_client
+from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig, SelectSelectorMode
 
 from .api import GlinetApiError, GlinetClient, GlinetInvalidAuth
+from .models import MODEL_AUTO, MODEL_CHOICES, describe
 from .sanitize import as_dict, text
 from .const import (
     CONF_SCHEME,
@@ -28,8 +30,13 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+CONF_MODEL = "model"  # only to check against the detected model; not stored
+
 STEP_USER_SCHEMA = vol.Schema(
     {
+        vol.Required(CONF_MODEL, default=MODEL_AUTO): SelectSelector(
+            SelectSelectorConfig(options=MODEL_CHOICES, translation_key="model", mode=SelectSelectorMode.DROPDOWN)
+        ),
         vol.Required(CONF_HOST, default=DEFAULT_HOST): str,
         vol.Required(CONF_USERNAME, default=DEFAULT_USERNAME): str,
         vol.Required(CONF_PASSWORD): str,
@@ -81,6 +88,7 @@ class WoowGlinetConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle adding one GL.iNet router, and fixing its credentials / address later."""
 
     VERSION = 1
+    _pending: tuple[str, dict[str, Any], dict[str, str]] | None = None  # title, entry data, what the confirm step shows
 
     @staticmethod
     @callback
@@ -93,9 +101,11 @@ class WoowGlinetConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            selected = user_input.get(CONF_MODEL, MODEL_AUTO)
             user_input = {**user_input, CONF_HOST: normalize_host(user_input[CONF_HOST])}
+            data = {k: v for k, v in user_input.items() if k != CONF_MODEL}
             try:
-                info = await _async_probe(self.hass, user_input)
+                info = await _async_probe(self.hass, data)
             except GlinetInvalidAuth:
                 errors["base"] = "invalid_auth"
             except GlinetApiError:
@@ -105,14 +115,24 @@ class WoowGlinetConfigFlow(ConfigFlow, domain=DOMAIN):
                 if mac:
                     await self.async_set_unique_id(mac)
                     self._abort_if_unique_id_configured()
-                title = text(as_dict(info.get("board_info")).get("hostname")) or user_input[CONF_HOST]
-                return self.async_create_entry(title=title, data=user_input)
+                title = text(as_dict(info.get("board_info")).get("hostname")) or data[CONF_HOST]
+                self._pending = (title, data, describe(info, selected, self.hass.config.language))
+                return await self.async_step_confirm()
 
         return self.async_show_form(
             step_id="user",
             data_schema=self.add_suggested_values_to_schema(STEP_USER_SCHEMA, user_input),
             errors=errors,
         )
+
+    async def async_step_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """What was found (model, firmware, tested or not, what to look out for) before the router is added."""
+        if self._pending is None:
+            return await self.async_step_user()
+        title, data, found = self._pending
+        if user_input is not None:
+            return self.async_create_entry(title=title, data=data)
+        return self.async_show_form(step_id="confirm", data_schema=vol.Schema({}), description_placeholders={**found, "title": title})
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
         """The router rejected the stored credentials (the password was changed)."""

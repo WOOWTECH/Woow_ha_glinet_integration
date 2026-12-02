@@ -5,11 +5,15 @@
         "title": "設定 GL.iNet 路由器",
         "description": "輸入路由器的管理位址與密碼。如果 Home Assistant 跟路由器不在同一個網段(例如路由器的 LAN 側被 NAT 隔開),要填它在這個網段上可以連到的位址(例如它的 WAN IP),並視情況開 HTTPS。直接貼上瀏覽器的網址(例如 https://192.168.8.1/)也可以。",
         "data": {
+          "model": "機型",
           "host": "位址(IP 或網域)",
           "username": "帳號",
           "password": "密碼",
           "scheme": "通訊協定",
           "verify_ssl": "驗證 SSL 憑證"
+        },
+        "data_description": {
+          "model": "只用來核對：整合會自己讀路由器的型號，依韌體決定開哪些功能。"
         }
       },
       "reauth_confirm": {
@@ -30,6 +34,10 @@
           "scheme": "通訊協定",
           "verify_ssl": "驗證 SSL 憑證"
         }
+      },
+      "confirm": {
+        "title": "確認要加入的路由器",
+        "description": "**{model}**，韌體 {firmware}\n\n{status}\n\n{notes}\n\n按「提交」加入「{title}」。"
       }
     },
     "error": {
@@ -263,6 +271,16 @@
             "name": "使用中的連線"
           }
         }
+      }
+    }
+  },
+  "selector": {
+    "model": {
+      "options": {
+        "auto": "自動偵測（推薦）",
+        "be6500": "GL-BE6500（Flint 3e）· 已實測，韌體 4.9.2",
+        "sft1200": "GL-SFT1200（Opal）· 已實測，韌體 4.8.3",
+        "other": "其他 GL.iNet 韌體 4.x 機型"
       }
     }
   }

@@ -5,11 +5,15 @@
         "title": "Set up GL.iNet router",
         "description": "Enter the router's management address and password. If Home Assistant can't reach the router's LAN side directly (e.g. it's behind its own NAT), use whatever address is reachable from this network (such as its WAN IP) and enable HTTPS if needed. A pasted web address such as https://192.168.8.1/ is fine.",
         "data": {
+          "model": "Model",
           "host": "Host (IP or domain)",
           "username": "Username",
           "password": "Password",
           "scheme": "Scheme",
           "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "model": "Only to check: the integration reads the model from the router and switches features by firmware."
         }
       },
       "reauth_confirm": {
@@ -30,6 +34,10 @@
           "scheme": "Scheme",
           "verify_ssl": "Verify SSL certificate"
         }
+      },
+      "confirm": {
+        "title": "Check the router",
+        "description": "**{model}**, firmware {firmware}\n\n{status}\n\n{notes}\n\nSubmit to add “{title}”."
       }
     },
     "error": {
@@ -263,6 +271,16 @@
             "name": "Links in use"
           }
         }
+      }
+    }
+  },
+  "selector": {
+    "model": {
+      "options": {
+        "auto": "Detect automatically (recommended)",
+        "be6500": "GL-BE6500 (Flint 3e) · tested on firmware 4.9.2",
+        "sft1200": "GL-SFT1200 (Opal) · tested on firmware 4.8.3",
+        "other": "Another GL.iNet model on firmware 4.x"
       }
     }
   }

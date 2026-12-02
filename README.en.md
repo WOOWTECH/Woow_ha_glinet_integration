@@ -74,9 +74,15 @@ Add as a custom repository in HACS, or manually copy `custom_components/woow_gli
 
 ## Configuration
 
-Settings → Devices & Services → Add Integration → search "WOOW GL.iNet", then fill in host, username,
-password, scheme (http/https) and whether to verify the SSL certificate (routers usually use a
-self-signed cert, so this is normally off).
+Settings → Devices & Services → Add Integration → search "WOOW GL.iNet", then pick the model ("Detect automatically" by
+default, or one of the tested ones: GL-BE6500 on 4.9.2, GL-SFT1200 on 4.8.3; it is only checked, it changes nothing about
+how the integration works) and fill in host, username, password, scheme (http/https) and whether to verify the SSL
+certificate (routers usually use a self-signed cert, so this is normally off).
+
+After a successful login a confirm step shows the detected model and firmware, whether that combination was tested and what
+to look out for on that model; it also says so when the picked model is not this router, or the firmware is older than
+GL.iNet's minimum security version. The router is added on Submit. For more routers, add the integration again: each one
+is its own entry.
 
 ## Services
 

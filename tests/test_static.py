@@ -90,7 +90,8 @@ def test_the_top_level_sections() -> None:
 
 # What each form field is called, step by step: the keys the flows' schemas use
 FLOW_STEPS = {
-    ("config", "user"): {"host", "username", "password", "scheme", "verify_ssl"},
+    ("config", "user"): {"model", "host", "username", "password", "scheme", "verify_ssl"},
+    ("config", "confirm"): set(),
     ("config", "reauth_confirm"): {"username", "password"},
     ("config", "reconfigure"): {"host", "username", "password", "scheme", "verify_ssl"},
     ("options", "init"): {"expose_wifi_passwords"},
@@ -100,7 +101,7 @@ FLOW_STEPS = {
 @pytest.mark.parametrize(("section", "step"), list(FLOW_STEPS))
 def test_every_form_field_is_labelled(section: str, step: str) -> None:
     for lang, tree in (("en", EN), ("zh-Hant", ZH)):
-        data = tree[section]["step"][step]["data"]
+        data = tree[section]["step"][step].get("data", {})  # a step without fields (confirm) has none
         assert set(data) == FLOW_STEPS[(section, step)], f"{lang}: {section}.{step}.data"
         assert tree[section]["step"][step]["title"]
 
@@ -112,7 +113,8 @@ def test_the_form_fields_match_the_flows_schemas() -> None:
 
 
 def test_placeholders_in_the_step_texts_are_the_ones_the_flows_provide() -> None:
-    provided = {"user": set(), "reauth_confirm": {"host", "name"}, "reconfigure": {"name"}}
+    provided = {"user": set(), "confirm": {"model", "firmware", "status", "notes", "title"}, "reauth_confirm": {"host", "name"},
+                "reconfigure": {"name"}}
     for step, allowed in provided.items():
         for field in ("title", "description"):
             used = set(PLACEHOLDER.findall(EN["config"]["step"][step][field]))
@@ -298,7 +300,7 @@ def test_every_module_imports_cleanly(module: str) -> None:
 def test_the_module_list_is_what_we_think() -> None:
     expected = {
         "__init__", "actions", "activity", "api", "binary_sensor", "button", "config_flow", "const", "coordinator", "device", "device_tracker",
-        "diagnostics", "entity", "feed", "history", "panel", "sanitize", "sensor", "services", "switch", "text", "websocket_api",
+        "diagnostics", "entity", "feed", "history", "models", "panel", "sanitize", "sensor", "services", "switch", "text", "websocket_api",
     }  # fmt: skip
     assert set(MODULES) == expected, f"new/removed modules: {set(MODULES) ^ expected} (add tests for them)"
 
@@ -365,3 +367,13 @@ def test_the_test_requirements_pin_what_the_suite_was_written_against() -> None:
     assert version("pytest-homeassistant-custom-component") == pins["pytest-homeassistant-custom-component"]
     assert version("passlib") == pins["passlib"]
     assert ha_const.__version__.startswith("2026.10.")
+
+
+def test_the_model_dropdown_is_translated_and_matches_the_tested_models() -> None:
+    from custom_components.woow_glinet.models import MODEL_CHOICES, TESTED_MODELS
+
+    for lang, tree in (("en", EN), ("zh-Hant", ZH)):
+        options = tree["selector"]["model"]["options"]
+        assert list(options) == MODEL_CHOICES, lang
+        for key, model in TESTED_MODELS.items():
+            assert model.firmware in options[key], f"{lang}: the tested firmware is shown next to {key}"

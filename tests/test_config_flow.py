@@ -36,7 +36,16 @@ async def start_user_flow(hass: HomeAssistant) -> dict[str, Any]:
 
 
 async def submit(hass: HomeAssistant, result: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
-    return await hass.config_entries.flow.async_configure(result["flow_id"], data)
+    """Send a form; a router that is found is then confirmed too (the confirm step has its own tests below)."""
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], data)
+    if result.get("type") is FlowResultType.FORM and result.get("step_id") == "confirm":
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    return result
+
+
+async def fill(hass: HomeAssistant, **overrides: Any) -> dict[str, Any]:
+    """Send the user form and stop at whatever comes next (the confirm step for a router that is found)."""
+    return await hass.config_entries.flow.async_configure((await start_user_flow(hass))["flow_id"], user_input(**overrides))
 
 
 # ===================================================================================== normalize_host
@@ -69,10 +78,10 @@ async def test_user_form(hass: HomeAssistant) -> None:
     result = await start_user_flow(hass)
     assert result["type"] is FlowResultType.FORM and result["step_id"] == "user" and result["errors"] == {}
     schema = result["data_schema"].schema
-    assert [str(k) for k in schema] == [CONF_HOST, CONF_USERNAME, CONF_PASSWORD, CONF_SCHEME, CONF_VERIFY_SSL]
+    assert [str(k) for k in schema] == ["model", CONF_HOST, CONF_USERNAME, CONF_PASSWORD, CONF_SCHEME, CONF_VERIFY_SSL]
     assert DEFAULT_HOST == "192.168.8.1"
     defaults = {str(k): k.default() for k in schema if str(k) != CONF_PASSWORD}
-    assert defaults == {CONF_HOST: "192.168.8.1", CONF_USERNAME: "root", CONF_SCHEME: "https", CONF_VERIFY_SSL: False}
+    assert defaults == {"model": "auto", CONF_HOST: "192.168.8.1", CONF_USERNAME: "root", CONF_SCHEME: "https", CONF_VERIFY_SSL: False}
 
 
 async def test_user_flow_creates_the_entry(hass: HomeAssistant, router: MockRouter, world: RouterWorld) -> None:
@@ -468,3 +477,113 @@ async def test_user_flow_with_a_system_info_that_has_no_usable_board_info(hass: 
     override(router, "system.get_info", lambda p: {"mac": ROUTER_MAC, "board_info": board_info})
     result = await submit(hass, await start_user_flow(hass), user_input())
     assert result["type"] is FlowResultType.CREATE_ENTRY and result["title"] == HOST
+
+
+# ===================================================================================== the model: picked, detected, confirmed
+async def test_the_router_is_added_only_after_the_confirm_step(hass: HomeAssistant, router: MockRouter) -> None:
+    result = await fill(hass)
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "confirm"
+    assert hass.config_entries.async_entries(DOMAIN) == [], "nothing is added before it is confirmed"
+    found = result["description_placeholders"]
+    assert (found["model"], found["firmware"], found["title"]) == ("GL-SFT1200 (Opal)", "4.8.3", ROUTER_TITLE)
+    assert found["status"] == "Tested: this model and this firmware version."
+    assert "cannot remove a fixed IP" in found["notes"]
+    assert "4.8.5" in found["notes"], "4.8.3 is older than GL.iNet's minimum security firmware for this model"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == user_input(), "the picked model is not stored"
+
+
+async def test_a_gl_be6500_on_its_tested_firmware(hass: HomeAssistant, world: RouterWorld) -> None:
+    world.add(HOST, model="be6500")
+    found = (await fill(hass))["description_placeholders"]
+    assert (found["model"], found["firmware"]) == ("GL-BE6500 (Flint 3e)", "4.9.2")
+    assert found["status"] == "Tested: this model and this firmware version."
+    assert "China edition" in found["notes"] and "Note:" not in found["notes"], "nothing to warn about"
+
+
+async def test_a_tested_model_on_another_firmware(hass: HomeAssistant, world: RouterWorld) -> None:
+    world.add(HOST, model="be6500", firmware="4.9.4")
+    found = (await fill(hass))["description_placeholders"]
+    assert "4.9.2" in found["status"] and "4.9.4" in found["status"]
+    assert "Note:" not in found["notes"], "newer than the minimum security firmware"
+
+
+async def test_a_model_that_was_never_tested(hass: HomeAssistant, router: MockRouter) -> None:
+    override(router, "system.get_info", lambda p: {"mac": ROUTER_MAC, "model": "mt6000", "firmware_version": "4.8.1",
+                                                  "board_info": {"model": "GL.iNet GL-MT6000", "hostname": "GL-MT6000"}})
+    result = await fill(hass)
+    found = result["description_placeholders"]
+    assert (found["model"], found["firmware"], found["title"]) == ("GL.iNet GL-MT6000", "4.8.1", "GL-MT6000")
+    assert found["status"].startswith("This model has not been tested")
+    assert found["notes"] == ""
+    assert (await hass.config_entries.flow.async_configure(result["flow_id"], {}))["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_a_hand_picked_model_that_is_not_this_router(hass: HomeAssistant, router: MockRouter) -> None:
+    found = (await fill(hass, model="be6500"))["description_placeholders"]
+    assert "you picked GL-BE6500 (Flint 3e), but this router says it is GL-SFT1200 (Opal)" in found["notes"]
+
+
+async def test_the_right_model_picked_by_hand(hass: HomeAssistant, world: RouterWorld) -> None:
+    world.add(HOST, model="be6500")
+    found = (await fill(hass, model="be6500"))["description_placeholders"]
+    assert "you picked" not in found["notes"]
+
+
+async def test_other_model_picked_for_a_tested_router_is_no_mistake(hass: HomeAssistant, router: MockRouter) -> None:
+    found = (await fill(hass, model="other"))["description_placeholders"]
+    assert "you picked" not in found["notes"] and found["model"] == "GL-SFT1200 (Opal)"
+
+
+async def test_the_confirm_step_speaks_chinese_when_home_assistant_does(hass: HomeAssistant, router: MockRouter) -> None:
+    hass.config.language = "zh-Hant"
+    found = (await fill(hass))["description_placeholders"]
+    assert found["status"] == "已實測：這個機型和這個韌體版本都測過。"
+    assert "4.8.5" in found["notes"] and "升級" in found["notes"]
+
+
+async def test_the_model_field_offers_the_tested_models(hass: HomeAssistant) -> None:
+    schema = (await start_user_flow(hass))["data_schema"].schema
+    selector = next(v for k, v in schema.items() if str(k) == "model")
+    assert selector.config["options"] == ["auto", "be6500", "sft1200", "other"]
+    assert selector.config["translation_key"] == "model"
+
+
+async def test_an_unknown_model_choice_is_refused(hass: HomeAssistant, router: MockRouter) -> None:
+    with pytest.raises(InvalidData):
+        await fill(hass, model="mt9999")
+
+
+async def test_the_confirm_step_without_a_router_goes_back_to_the_form(hass: HomeAssistant) -> None:
+    from custom_components.woow_glinet.config_flow import WoowGlinetConfigFlow
+
+    flow = WoowGlinetConfigFlow()
+    flow.hass = hass
+    result = await flow.async_step_confirm()
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "user"
+
+
+@pytest.mark.parametrize(
+    ("info", "expected"),
+    [
+        ({"model": "be6500", "firmware_version": "4.9.2", "board_info": {"model": "GL.iNet GL-BE6500"}}, ("be6500", "GL-BE6500 (Flint 3e)", "4.9.2")),
+        ({"model": "", "board_info": {"model": "GL.iNet GL-BE6500"}}, ("be6500", "GL-BE6500 (Flint 3e)", "")),
+        ({"board_info": {"model": "GL-SFT1200"}, "firmware_version": "4.8.5"}, ("sft1200", "GL-SFT1200 (Opal)", "4.8.5")),
+        ({"model": "x3000", "firmware_version": "4.8.1"}, ("", "x3000", "4.8.1")),
+        ([], ("", "GL.iNet", "")),
+        (None, ("", "GL.iNet", "")),
+    ],
+)
+def test_detect_model(info: Any, expected: tuple[str, str, str]) -> None:
+    from custom_components.woow_glinet.models import detect_model
+
+    assert detect_model(info) == expected
+
+
+def test_describe_a_tested_model_with_no_firmware_version() -> None:
+    from custom_components.woow_glinet.models import describe
+
+    found = describe({"model": "be6500"}, "auto", "en")
+    assert found["firmware"] == "(unknown)" and "(unknown)" in found["status"], "neither claimed tested nor warned about"
+    assert "Note:" not in found["notes"]
