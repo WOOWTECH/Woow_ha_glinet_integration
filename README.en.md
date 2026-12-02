@@ -12,7 +12,10 @@ blocking, static IP leases — all through the router's official `/rpc` JSON-RPC
 - **WiFi switches**: enable/disable each band (including guest) independently
 - **WiFi SSID/password**: edit directly from the device page, applies immediately
 - **Device blocking**: MAC-level block/allow for LAN/WiFi access
-- **Static IP**: `add_static_ip` / `remove_static_ip` services for DHCP static leases
+- **Static IP**: `add_static_ip` / `remove_static_ip` services for DHCP static leases (removing needs firmware support,
+  see Known limitations)
+- **Device names**: the `set_client_name` service, or "Rename…" in the panel, saves a device's name on the router;
+  Home Assistant's device name follows
 - **Reboot**
 - **Admin panel**: a dedicated "WOOW GL.iNet" sidebar page, built the same way as WOOW Serial and WOOW CAN
   (see the next section)
@@ -52,7 +55,7 @@ is available from that one page, which also works on a phone, follows Home Assis
 
 ## Requirements
 
-- A GL.iNet router on firmware 4.x (tested against a GL-SFT1200/Opal)
+- A GL.iNet router on firmware 4.x (tested against a GL-SFT1200/Opal on 4.8.3 and a GL-BE6500/Flint 3e on 4.9.2, China edition)
 - Home Assistant needs a reachable path to the router: the default is the router's LAN address (e.g.
   `192.168.8.1`). If HA is on a different segment than the router's LAN side (e.g. behind the router's
   own NAT), configure the integration with whatever address HA can actually reach (typically the
@@ -83,7 +86,16 @@ service: woow_glinet.remove_static_ip
 data:
   device_id: <router device>
   mac: "AA:BB:CC:DD:EE:FF"
+
+service: woow_glinet.set_client_name
+data:
+  device_id: <router device>
+  mac: "AA:BB:CC:DD:EE:FF"
+  name: "Meeting room TV"   # at most 32 characters, no commas or double quotes
 ```
+
+A device is named in Home Assistant after the name set on the router (in the router's admin page, or with
+`set_client_name`); only a device that has none is named after the hostname it reports.
 
 ## Known limitations
 
@@ -101,16 +113,16 @@ data:
   registry as unavailable placeholders until you delete them.
 - Applying a Wi-Fi change takes about 8–9 s (the router reloads its wireless networks); the panel shows it
   is working.
-- **Removing a static IP lease (`lan.remove_static_bind`) does not work over the API on the firmware
-  tested so far** (it returns `Invalid params` regardless of the parameters sent). The
-  `remove_static_ip` service reports this limitation directly, with the manual SSH + uci command to use
-  instead, rather than attempting a call that's known to fail. Adding a static IP is unaffected and
-  works normally.
+- **Removing a static IP and renaming a device depend on the firmware**: a GL-BE6500 on 4.9.2 does both. A GL-SFT1200
+  on 4.8.3 answers `Invalid params` to every `lan.remove_static_bind`: after the first refusal the integration reports
+  it with the manual SSH + uci commands, and the panel shows that note instead of a Remove button. It has no
+  `clients.set_info` either, so the panel offers no "Rename…". Adding a static IP works on both.
 - Per-destination-IP traffic breakdown (which external IP a device talked to, and how much) is not
   implemented — the official API only exposes router-wide and per-device totals. That level of detail
   would require reading connection tracking over SSH, which isn't wired into this integration.
-- Only tested against a GL-SFT1200 (Opal). Other firmware 4.x models should share the same object/method
-  namespace, but not every method necessarily exists on every model — a `Method not found` error means
+- Tested against a GL-SFT1200 (Opal, 4.8.3) and a GL-BE6500 (Flint 3e, 4.9.2 China edition; every method the
+  integration uses was checked on a real one on 2026-12-02). Other firmware 4.x models should share the same
+  object/method namespace, but not every method necessarily exists on every model — a `Method not found` error means
   that model/firmware doesn't support it.
 
 ## Testing
@@ -125,7 +137,8 @@ data:
 - `tools/mock_router.py`: an in-memory GL.iNet router (same login handshake and response shapes, including what is
   broken on the real firmware) that you can steer while it runs (latency, hanging, garbage replies, missing methods,
   a changed password, reboots, hundreds of devices ...). Run
-  `uv run --python 3.13 --with passlib python tools/mock_router.py --port 8780 --clients 60`, then add the
+  `uv run --python 3.13 --with passlib python tools/mock_router.py --port 8780 --clients 60` (add `--model be6500` for a
+  GL-BE6500), then add the
   integration with host `<this machine>:8780`, scheme http, user root, password mockpass.
 
 ## Development

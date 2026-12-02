@@ -127,6 +127,19 @@ export class WoowGlinetAccess extends LitElement {
     }
   }
 
+  private async removeFix(mac: string, ip: string): Promise<void> {
+    this.busy = true;
+    this.fixError = "";
+    try {
+      await this.api.removeStaticIp(this.router.entry_id, mac);
+      notify(this, this.t("static_removed", { ip }));
+    } catch (err) {
+      this.fixError = explain(err, this.t);
+    } finally {
+      this.busy = false;
+    }
+  }
+
   private renderBlocklist() {
     const t = this.t;
     const list = this.router.blocklist;
@@ -167,6 +180,7 @@ export class WoowGlinetAccess extends LitElement {
 
   private renderStatic() {
     const t = this.t;
+    const removable = this.router.features.static_ip_remove;
     const binds = this.router.static_binds;
     const taken = new Set(binds.map((b) => (b.mac ?? "").toUpperCase()));
     const candidates = this.router.clients.filter((c) => !taken.has(c.mac.toUpperCase()));
@@ -178,12 +192,17 @@ export class WoowGlinetAccess extends LitElement {
             (b) => html`<div class="item">
               <span class="dot on"></span>
               <div class="who"><b>${b.name || this.nameOf(b.mac)}</b><div class="muted"><span class="mono">${b.ip}</span> · <span class="mono">${b.mac}</span></div></div>
+              ${removable
+                ? html`<button ?disabled=${this.busy} @click=${() => this.removeFix(b.mac, b.ip)}>${t("act_remove_static")}</button>`
+                : nothing}
             </div>`,
           )}
-      <details>
-        <summary>${t("static_remove_why")}</summary>
-        <p>${t("static_remove_text")}</p>
-      </details>
+      ${removable
+        ? nothing
+        : html`<details>
+            <summary>${t("static_remove_why")}</summary>
+            <p>${t("static_remove_text")}</p>
+          </details>`}
       <div class="muted" style="margin-top:14px">${t("static_add_title")}</div>
       <div class="add">
         <select @change=${(e: Event) => this.pickFix(value(e))} aria-label=${t("pick_client")}>

@@ -1,4 +1,4 @@
-"""services.py: `woow_glinet.add_static_ip` and `woow_glinet.remove_static_ip`."""
+"""services.py: `woow_glinet.add_static_ip`, `woow_glinet.remove_static_ip` and `woow_glinet.set_client_name`."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, MockUs
 
 from custom_components.woow_glinet import async_get_coordinator_for_device
 from custom_components.woow_glinet.actions import ActionError
-from custom_components.woow_glinet.const import DOMAIN, SERVICE_ADD_STATIC_IP, SERVICE_REMOVE_STATIC_IP
+from custom_components.woow_glinet.const import DOMAIN, SERVICE_ADD_STATIC_IP, SERVICE_REMOVE_STATIC_IP, SERVICE_SET_CLIENT_NAME
 from custom_components.woow_glinet.coordinator import GlinetCoordinator
 from testkit import HOST2, RouterWorld
 
@@ -35,15 +35,28 @@ def add_data(device_id: str, **overrides: Any) -> dict[str, Any]:
     return {"device_id": device_id, "mac": MAC2, "ip": "192.168.8.50", "name": "TV", **overrides}
 
 
+def service_data(device_id: str, service: str) -> dict[str, Any]:
+    """A valid call of each service for the default router."""
+    return {
+        "add_static_ip": add_data(device_id),
+        "remove_static_ip": {"device_id": device_id, "mac": MAC2},
+        "set_client_name": {"device_id": device_id, "mac": MAC2, "name": "TV"},
+    }[service]
+
+
+SERVICES = ["add_static_ip", "remove_static_ip", "set_client_name"]
+
+
 async def call(hass: HomeAssistant, service: str, data: dict[str, Any], context: Context | None = None) -> None:
     await hass.services.async_call(DOMAIN, service, data, blocking=True, context=context)
 
 
 # ===================================================================================== registration
-async def test_both_services_exist_once_a_router_is_set_up(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+async def test_the_services_exist_once_a_router_is_set_up(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     assert hass.services.has_service(DOMAIN, SERVICE_ADD_STATIC_IP)
     assert hass.services.has_service(DOMAIN, SERVICE_REMOVE_STATIC_IP)
-    assert set(hass.services.async_services_for_domain(DOMAIN)) == {"add_static_ip", "remove_static_ip"}
+    assert hass.services.has_service(DOMAIN, SERVICE_SET_CLIENT_NAME)
+    assert set(hass.services.async_services_for_domain(DOMAIN)) == set(SERVICES)
 
 
 async def test_a_second_router_does_not_register_them_again(hass: HomeAssistant, entry: MockConfigEntry, setup_router: SetupRouter) -> None:
@@ -164,23 +177,27 @@ async def test_add_static_ip_accepts_numbers_where_text_is_expected(hass: HomeAs
 
 
 # ===================================================================================== remove_static_ip
-async def test_remove_static_ip_always_explains_why_it_cannot(hass: HomeAssistant, device_id: str, router: MockRouter, world: RouterWorld,
-                                                              activity: Any) -> None:
+async def test_remove_static_ip_on_firmware_that_refuses_it_explains_the_manual_way(
+        hass: HomeAssistant, device_id: str, coordinator: GlinetCoordinator, router: MockRouter, world: RouterWorld, activity: Any) -> None:
+    """The default router is a GL-SFT1200 on 4.8.3, which answers "Invalid params" to every lan.remove_static_bind.
+    (On a GL-BE6500 the same call removes the reservation: test_be6500.py.)"""
     router.static_binds = [{"mac": MAC2, "ip": "192.168.8.50", "name": "TV"}]
-    with pytest.raises(HomeAssistantError) as err:
+    await coordinator.async_refresh()
+    with pytest.raises(ActionError) as err:
         await call(hass, "remove_static_ip", {"device_id": device_id, "mac": MAC2})
+    assert err.value.code == "static_ip_remove_unsupported"
     message = str(err.value)
     assert "lan.remove_static_bind" in message and "uci delete" in message and "dnsmasq" in message, "the manual way out is spelled out"
-    assert not isinstance(err.value, ActionError)
-    assert world.count("lan.remove_static_bind") == 0, "it does not even try a call that is known to fail"
+    assert [c.args for c in world.calls("lan.remove_static_bind")] == [{"mac": MAC2, "mode": 0}], "asked once, the way the admin UI does"
     assert router.static_binds == [{"mac": MAC2, "ip": "192.168.8.50", "name": "TV"}]
-    assert activity.recent() == []
+    assert activity.recent(1)[0]["msg"] == "static_ip_remove_failed"
 
 
-async def test_remove_static_ip_for_a_bind_that_does_not_exist_gives_the_same_answer(hass: HomeAssistant, device_id: str) -> None:
-    with pytest.raises(HomeAssistantError) as err:
+async def test_remove_static_ip_for_a_device_without_one_says_so(hass: HomeAssistant, device_id: str, world: RouterWorld) -> None:
+    with pytest.raises(ActionError) as err:
         await call(hass, "remove_static_ip", {"device_id": device_id, "mac": "DE:AD:BE:EF:00:02"})
-    assert "uci delete" in str(err.value)
+    assert err.value.code == "not_bound"
+    assert world.count("lan.remove_static_bind") == 0
 
 
 async def test_remove_static_ip_still_checks_the_device(hass: HomeAssistant, entry: MockConfigEntry) -> None:
@@ -198,6 +215,23 @@ async def test_remove_static_ip_needs_its_fields(hass: HomeAssistant, device_id:
         await call(hass, "remove_static_ip", data)
 
 
+# ===================================================================================== set_client_name
+async def test_set_client_name_on_firmware_without_the_api_says_so(hass: HomeAssistant, device_id: str, world: RouterWorld) -> None:
+    """The default router (GL-SFT1200 model) has no clients.set_info; a GL-BE6500 has (test_be6500.py)."""
+    with pytest.raises(ActionError) as err:
+        await call(hass, "set_client_name", {"device_id": device_id, "mac": MAC2, "name": "TV"})
+    assert err.value.code == "rename_unsupported"
+    assert world.count("clients.set_info") == 1
+
+
+@pytest.mark.parametrize("missing", ["device_id", "mac", "name"])
+async def test_set_client_name_needs_its_fields(hass: HomeAssistant, device_id: str, missing: str) -> None:
+    data = {"device_id": device_id, "mac": MAC2, "name": "TV"}
+    del data[missing]
+    with pytest.raises(vol.Invalid):
+        await call(hass, "set_client_name", data)
+
+
 # ===================================================================================== the device lookup
 async def test_the_lookup(hass: HomeAssistant, entry: MockConfigEntry, coordinator: GlinetCoordinator, device_id: str) -> None:
     assert async_get_coordinator_for_device(hass, device_id) is coordinator
@@ -211,11 +245,11 @@ async def test_a_service_call_causes_no_deprecation_warning(hass: HomeAssistant,
     assert [r.getMessage() for r in caplog.records if "deprecated" in r.getMessage() and "woow_glinet" in r.getMessage()] == []
 
 
-@pytest.mark.parametrize("service", ["add_static_ip", "remove_static_ip"])
+@pytest.mark.parametrize("service", SERVICES)
 async def test_a_service_call_for_an_entry_that_is_not_loaded_is_a_clean_error(hass: HomeAssistant, entry: MockConfigEntry, device_id: str,
                                                                               service: str) -> None:
     await hass.config_entries.async_unload(entry.entry_id)
-    data = add_data(device_id) if service == "add_static_ip" else {"device_id": device_id, "mac": MAC2}
+    data = service_data(device_id, service)
     with pytest.raises(HomeAssistantError) as err:
         await call(hass, service, data)
     assert device_id in str(err.value) and not isinstance(err.value, AttributeError)
@@ -255,27 +289,29 @@ async def test_the_lookup_returns_none_unless_the_router_is_loaded(hass: HomeAss
 
 
 # ===================================================================================== who may call them
-@pytest.mark.parametrize("service", ["add_static_ip", "remove_static_ip"])
+@pytest.mark.parametrize("service", SERVICES)
 async def test_a_read_only_user_cannot_use_the_router_services(hass: HomeAssistant, hass_ws_client: Any, entry: MockConfigEntry,
                                                                device_id: str, router: MockRouter, world: RouterWorld,
                                                                hass_read_only_access_token: str, service: str) -> None:
     """The same action in the panel (woow_glinet/static_ip/add) is administrators-only, so are the services."""
     client = await hass_ws_client(hass, hass_read_only_access_token)
-    data = add_data(device_id) if service == "add_static_ip" else {"device_id": device_id, "mac": MAC2}
+    data = service_data(device_id, service)
     await client.send_json_auto_id({"type": "call_service", "domain": DOMAIN, "service": service, "service_data": data})
     response = await client.receive_json()
     assert response["success"] is False and response["error"]["message"] == "Unauthorized", response
     assert router.static_binds == [] and world.count("lan.add_static_bind") == 0
+    assert world.count("lan.remove_static_bind") == 0 and world.count("clients.set_info") == 0
 
 
-@pytest.mark.parametrize("service", ["add_static_ip", "remove_static_ip"])
+@pytest.mark.parametrize("service", SERVICES)
 async def test_a_user_who_is_not_an_administrator_is_refused(hass: HomeAssistant, device_id: str, router: MockRouter, world: RouterWorld,
                                                              service: str) -> None:
     user = MockUser().add_to_hass(hass)  # not in the administrators group
-    data = add_data(device_id) if service == "add_static_ip" else {"device_id": device_id, "mac": MAC2}
+    data = service_data(device_id, service)
     with pytest.raises(Unauthorized):
         await call(hass, service, data, Context(user_id=user.id))
     assert router.static_binds == [] and world.count("lan.add_static_bind") == 0
+    assert world.count("lan.remove_static_bind") == 0 and world.count("clients.set_info") == 0
 
 
 async def test_an_administrator_can_use_the_services(hass: HomeAssistant, device_id: str, router: MockRouter, hass_admin_user: MockUser) -> None:

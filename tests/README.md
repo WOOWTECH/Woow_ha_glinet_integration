@@ -23,6 +23,7 @@ current directory: set `COVERAGE_FILE` if you do not want that in the repository
 | `conftest.py`, `testkit.py` | fixtures; the in-process transport (`RouterWorld`) and small helpers |
 | `test_api.py`, `test_api_wire.py` | login handshake, session expiry, error mapping; the same over real aiohttp on loopback (TLS included) |
 | `test_actions.py` | every write: Wi-Fi, blocking, static IP, forget, reboot; validation, activity log, timeouts |
+| `test_be6500.py` | a GL-BE6500 on 4.9.2 (the mock's `model="be6500"`): `tag` reservation names, IoT / guest interfaces, removing a fixed IP, renaming a device; and the same writes on firmware without them |
 | `test_activity.py`, `test_history.py`, `test_feed.py` | activity log + store, traffic history, panel snapshot and live feed |
 | `test_coordinator.py` | polling, firmware differences, Lua `[]` quirks, mode changes, auth, devices |
 | `test_config_flow.py` | user / reauth / reconfigure / options flows |
@@ -51,5 +52,5 @@ current directory: set `COVERAGE_FILE` if you do not want that in the repository
 ## The mock router
 
 `tools/mock_router.py` implements the firmware's `/rpc` (challenge, login, sessions, the object/method names and response shapes of a
-GL-SFT1200 on 4.8.3, including what is broken there). The suite calls `MockRouter.handle(payload)` through `testkit.RouterWorld`; the same
+GL-SFT1200 on 4.8.3, including what is broken there; with `model="be6500"`, those of a GL-BE6500 on 4.9.2). The suite calls `MockRouter.handle(payload)` through `testkit.RouterWorld`; the same
 file runs as a server for system tests against a real Home Assistant (`python tools/mock_router.py --port 8780 --clients 60`).

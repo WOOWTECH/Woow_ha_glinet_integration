@@ -14,8 +14,16 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.exceptions import HomeAssistantError
 
 from .activity import ActivityLog, Origin
-from .api import GlinetApiError, GlinetDisconnected, GlinetInvalidAuth
-from .const import BLACKLIST_MODE, DOMAIN, MODE_ROUTER, OPERATE_ADD
+from .api import METHOD_NOT_FOUND, GlinetApiError, GlinetDisconnected, GlinetInvalidAuth
+from .const import (
+    BLACKLIST_MODE,
+    CLIENT_NAME_MAX,
+    DOMAIN,
+    METHOD_REMOVE_STATIC_BIND,
+    METHOD_SET_CLIENT_INFO,
+    MODE_ROUTER,
+    OPERATE_ADD,
+)
 
 if TYPE_CHECKING:
     from .coordinator import GlinetCoordinator
@@ -24,6 +32,19 @@ _MAC_SEPARATORS = re.compile(r"[:\-.\s]")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 WIFI_APPLY_TIMEOUT = 40  # s: the router takes ~9 s to apply a Wi-Fi change; a loaded one longer
 _HEX12 = re.compile(r"^[0-9A-F]{12}$")
+_INVALID_PARAMS = -32602
+_REMOVE_BY_HAND = (
+    "這台路由器的韌體不接受移除固定 IP 的 API（lan.remove_static_bind 回 Invalid params）。"
+    "要移除的話請用 SSH 手動處理：uci delete dhcp.@host[N]（N 用 'uci show dhcp' 對照 mac 找出來）"
+    " → uci commit dhcp → /etc/init.d/dnsmasq restart。"
+)
+_NO_RENAME = "這台路由器的韌體沒有改裝置名稱的 API（clients.set_info），請到路由器自己的管理頁面改。"
+
+
+def _router_code(err: ActionError) -> int | None:
+    """The JSON-RPC error code the router answered with, behind an ActionError from `_call`."""
+    cause = err.__cause__
+    return cause.code if isinstance(cause, GlinetApiError) else None
 
 
 class ActionError(HomeAssistantError):
@@ -96,7 +117,7 @@ class GlinetActions:
 
     def _client_name(self, mac: str) -> str:
         client = self._client(mac)
-        return (client.get("name") or client.get("alias") or mac) if client else mac
+        return (client.get("alias") or client.get("name") or mac) if client else mac
 
     def _require_router_mode(self, what: str) -> None:
         mode = self.coordinator.data.mode
@@ -208,7 +229,7 @@ class GlinetActions:
                     raise ActionError("ip_outside_lan", f"{addr} 不能用：要在路由器的 LAN 網段 {lan} 內，且不是網段位址、廣播位址或路由器自己")
             for bind in self.coordinator.data.static_binds:
                 if str(bind.get("mac", "")).upper() == mac:
-                    raise ActionError("mac_already_bound", f"{mac} 已經有固定 IP {bind.get('ip')}。這台路由器的 API 沒辦法移除舊的綁定，所以不重複新增")
+                    raise ActionError("mac_already_bound", f"{mac} 已經有固定 IP {bind.get('ip')}，要改的話先移除舊的")
                 if bind.get("ip") == str(addr):
                     raise ActionError("ip_already_bound", f"{addr} 已經指派給 {bind.get('mac')}")
             await self._call("lan", "add_static_bind", {"mac": mac, "ip": str(addr), "name": name})
@@ -216,6 +237,62 @@ class GlinetActions:
             await self._record(origin, "static_ip", "static_ip_failed", False, mac=mac, ip=str(addr), error=str(err), code=err.code)
             raise
         await self._record(origin, "static_ip", "static_ip_added", name=name, mac=mac, ip=str(addr))
+        await self._refresh()
+
+    async def remove_static_ip(self, mac: str, *, origin: Origin) -> None:
+        """Remove a device's DHCP reservation. Firmware that refuses the call is told apart and not asked again."""
+        mac = await self._valid_mac(mac, origin, "static_ip", "static_ip_remove_failed")
+        try:
+            self._require_router_mode("固定 IP（DHCP 租約）")
+            bind = next((b for b in self.coordinator.data.static_binds if str(b.get("mac", "")).upper() == mac), None)
+            if bind is None:
+                raise ActionError("not_bound", f"{mac} 沒有固定 IP")
+            if METHOD_REMOVE_STATIC_BIND in self.coordinator.unsupported:
+                raise ActionError("static_ip_remove_unsupported", _REMOVE_BY_HAND)
+            try:
+                # the MAC as the router listed it, and the mode its own admin UI sends: without it the call is "Invalid params"
+                await self._call("lan", "remove_static_bind", {"mac": str(bind["mac"]), "mode": 0})
+            except ActionError as err:
+                if _router_code(err) != _INVALID_PARAMS:
+                    raise
+                self.coordinator.unsupported.add(METHOD_REMOVE_STATIC_BIND)
+                self.coordinator.async_update_listeners()  # the open panels drop the Remove buttons now, not at the next poll
+                raise ActionError("static_ip_remove_unsupported", _REMOVE_BY_HAND) from err
+        except ActionError as err:
+            await self._record(origin, "static_ip", "static_ip_remove_failed", False, mac=mac, error=str(err), code=err.code)
+            raise
+        await self._record(origin, "static_ip", "static_ip_removed", name=bind.get("name") or self._client_name(mac),
+                           mac=mac, ip=bind.get("ip"))
+        await self._refresh()
+
+    # ---- renaming a device ---------------------------------------------------------------------
+    async def rename_client(self, mac: str, name: str, *, origin: Origin) -> None:
+        """Set the name the router shows for a device (its alias, and its reservation's name); the HA device follows."""
+        mac = await self._valid_mac(mac, origin, "rename", "rename_failed")
+        old = self._client_name(mac)
+        new = (name or "").strip()
+        try:
+            if not new:
+                raise ActionError("bad_name", "名稱不能是空的")
+            if len(new) > CLIENT_NAME_MAX or "," in new or '"' in new or _CONTROL.search(new) or _byte_length(new) is None:
+                raise ActionError("bad_client_name", f"裝置名稱最多 {CLIENT_NAME_MAX} 個字，不能有逗號、雙引號或控制字元")
+            if self._client(mac) is None:
+                raise ActionError("no_such_client", f"路由器不認得 {mac} 這台裝置")
+            if METHOD_SET_CLIENT_INFO in self.coordinator.unsupported:
+                raise ActionError("rename_unsupported", _NO_RENAME)
+            try:
+                # "class" is the device type the router's own UI lets you pick; this API has no way to read it back
+                await self._call("clients", "set_info", {"mac": mac, "alias": new, "class": ""})
+            except ActionError as err:
+                if _router_code(err) != METHOD_NOT_FOUND:
+                    raise
+                self.coordinator.unsupported.add(METHOD_SET_CLIENT_INFO)
+                self.coordinator.async_update_listeners()  # the open panels drop the Rename buttons now
+                raise ActionError("rename_unsupported", _NO_RENAME) from err
+        except ActionError as err:
+            await self._record(origin, "rename", "rename_failed", False, mac=mac, error=str(err), code=err.code)
+            raise
+        await self._record(origin, "rename", "client_renamed", old=old, name=new, mac=mac)
         await self._refresh()
 
     # ---- forgetting an offline device ----------------------------------------------------------

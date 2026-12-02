@@ -39,7 +39,8 @@ WIFI_KEY = "mock-wifi-key"  # the Wi-Fi password of every interface of the mock
 # A made-up MAC for tests that need a device that is *not* in the router's client list.
 STRANGER_MAC = "DE:AD:BE:EF:00:02"
 
-_CONSTRUCTOR_ARGS = {"username", "password", "mac", "clients", "mode", "alg", "hash_method", "wifi", "seed", "session_ttl", "nonce_ttl"}
+_CONSTRUCTOR_ARGS = {"username", "password", "mac", "clients", "mode", "alg", "hash_method", "wifi", "seed", "session_ttl", "nonce_ttl",
+                     "model"}
 
 
 @dataclass

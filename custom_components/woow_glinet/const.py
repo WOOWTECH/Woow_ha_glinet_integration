@@ -31,6 +31,14 @@ MANUFACTURER = "GL.iNet"
 
 SERVICE_ADD_STATIC_IP = "add_static_ip"
 SERVICE_REMOVE_STATIC_IP = "remove_static_ip"
+SERVICE_SET_CLIENT_NAME = "set_client_name"
+
+# Writes that not every firmware takes. Once a router turns one down, its "object.method" goes into the coordinator's
+# `unsupported` set and the panel stops offering it: a GL-SFT1200 on 4.8.3 answers "Invalid params" to every
+# lan.remove_static_bind and has no clients.set_info; a GL-BE6500 on 4.9.2 does both.
+METHOD_REMOVE_STATIC_BIND = "lan.remove_static_bind"
+METHOD_SET_CLIENT_INFO = "clients.set_info"
+CLIENT_NAME_MAX = 32  # characters: what the router's own admin UI allows for a device name
 
 # Integration option: show the Wi-Fi passwords as the state of their text entities (readable by every user who can
 # see entity states, and kept in the history database). Off by default; the panel never depends on it.

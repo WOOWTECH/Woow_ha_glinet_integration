@@ -2,13 +2,19 @@
 """A GL.iNet firmware-4.x /rpc server in memory, for tests.
 
 Same login handshake (challenge -> crypt -> login -> sid), same object/method names and the same response shapes
-as a real GL-SFT1200 on 4.8.3 (read from one), including the things that are broken there: lan.remove_static_bind
-always answers "Invalid params", and black_white_list.set_single_mac with operate=remove silently does nothing.
+as a real router of one of two models (`model=`):
+  * "sft1200" (default): a GL-SFT1200 on 4.8.3 (read from one), including the things that are broken there:
+    lan.remove_static_bind always answers "Invalid params", and black_white_list.set_single_mac with operate=remove
+    silently does nothing. clients.set_info is not modelled (it was never checked on that device).
+  * "be6500": a GL-BE6500 (Flint 3e) on 4.9.2, checked against one on 2026-12-02: SHA-256 crypt login (alg 5),
+    Wi-Fi interfaces wifi2g/guest2g/iot2g and wifi5g/guest5g/iot5g, a "5G_Guest" client, reservations listed as
+    {mac (lower case), ip, tag}, lan.remove_static_bind working with {mac, mode: 0}, and clients.set_info
+    {mac, alias, class} renaming a client (and its reservation).
 
 Three ways to use it:
   * import MockRouter and call .handle(payload) in-process (the pytest suite does);
   * run it as a server for system tests against a real Home Assistant:
-        uv run --python 3.13 --with passlib python tools/mock_router.py --port 8780 --clients 60
+        uv run --python 3.13 --with passlib python tools/mock_router.py --port 8780 --clients 60 [--model be6500]
     and add the integration with host "<this machine>:8780", scheme http;
   * steer it while it runs: POST /__control {"latency": 1.5, "clients": 150, "password": "new", ...},
     read /__state for the per-method request counts.
@@ -31,6 +37,9 @@ from typing import Any
 from passlib.hash import md5_crypt, sha256_crypt, sha512_crypt
 
 MODE_CODES = {"router": 0, "wds": 1, "relay": 2, "mesh": 3, "ap": 4, "passthrough": 6}
+MODELS = ("sft1200", "be6500")
+BE6500_IFACES = ("cable", "2.4G", "5G", "5G_Guest")
+BE6500_TYPES = {"2.4G": 0, "5G": 1, "cable": 2, "5G_Guest": 4}  # clients.get_list "type" next to "iface" on a GL-BE6500
 NAMES = ["iPhone-Ann", "MacBook Pro", "Living-room TV", "Hue Bridge", "ESP32-kitchen", "HP LaserJet", "", "Galaxy-S24",
          "Nest Thermostat", "Switch-Lite", "Echo Dot", "Roborock", "iPad", "Pixel-8", "NAS", "Camera-front", "Sonos",
          "Desktop-PC", "Laptop-Bob", "Kindle", "客廳電視", "小米掃地機", "Printer-2F", "Meeting-room-panel"]
@@ -68,8 +77,13 @@ class MockRouter:
     """The router's state and its JSON-RPC dispatcher (thread-safe)."""
 
     def __init__(self, *, username: str = "root", password: str = "mockpass", mac: str = "94:83:C4:00:00:01",
-                 clients: int = 6, mode: str = "router", alg: int = 1, hash_method: str = "sha256", wifi: str = "dual",
-                 seed: int = 1, session_ttl: float = 1800.0, nonce_ttl: float = 10.0) -> None:
+                 clients: int = 6, mode: str = "router", alg: int | None = None, hash_method: str = "sha256", wifi: str = "dual",
+                 seed: int = 1, session_ttl: float = 1800.0, nonce_ttl: float = 10.0, model: str = "sft1200") -> None:
+        if model not in MODELS:
+            raise ValueError(f"unknown model {model}")
+        self.model = model
+        if alg is None:
+            alg = 5 if model == "be6500" else 1
         self.lock = threading.RLock()
         self.rng = random.Random(seed)
         self.username, self.password, self.mac = username, password, mac.upper()
@@ -89,7 +103,7 @@ class MockRouter:
         self.reboot_seconds = 20.0
         self.reboot_style = "respond"  # "respond": answer, then go dark; "drop": cut the connection, then go dark
         self.wifi_apply_seconds = 0.2
-        self.firmware = "4.8.3"
+        self.firmware = "4.9.2" if model == "be6500" else "4.8.3"
         self.black_mac: list[str] = []
         self.white_mac: list[str] = []
         self.blacklist_mode = "black"
@@ -110,6 +124,9 @@ class MockRouter:
             "firewall.get_wan_access": lambda p: {"enable_https": True, "enable_ping": False, "enable_ssh": False,
                                                  "whitelist": [], "enable_whitelist": False},
         }
+        if model == "be6500":
+            self.methods["lan.remove_static_bind"] = self.lan_remove_static_bind_be6500
+            self.methods["clients.set_info"] = self.clients_set_info
 
     # ---------------------------------------------------------------- steering
     def configure(self, **kw: Any) -> None:
@@ -160,10 +177,12 @@ class MockRouter:
         out = []
         for i in range(count):
             mac = f"AA:BB:CC:{i // 65536:02X}:{(i // 256) % 256:02X}:{i % 256:02X}"
+            iface = BE6500_IFACES[i % 4] if self.model == "be6500" else ("cable", "2.4G", "5G")[i % 3]
+            subnet = 9 if iface.endswith("_Guest") else 8 + i // 250  # a GL-BE6500 puts its guest network on 192.168.9.0/24
             c = old.get(mac) or {
-                "mac": mac, "ip": f"192.168.{8 + i // 250}.{10 + i % 240}", "name": NAMES[i % len(NAMES)] or "",
+                "mac": mac, "ip": f"192.168.{subnet}.{10 + i % 240}", "name": NAMES[i % len(NAMES)] or "",
                 "alias": NAMES[i % len(NAMES)] or "", "online": self.rng.random() < 0.85, "blocked": mac in self.black_mac,
-                "iface": ("cable", "2.4G", "5G")[i % 3], "type": 2, "remote": True, "rx": 0, "tx": 0,
+                "iface": iface, "type": BE6500_TYPES[iface] if self.model == "be6500" else 2, "remote": True, "rx": 0, "tx": 0,
                 "total_rx": str(self.rng.randint(10**6, 10**10)), "total_tx": str(self.rng.randint(10**5, 10**9)),
                 "limit_rx": 0, "limit_tx": 0, "ipv6": [], "online_time": int(time.time()) - self.rng.randint(60, 10**5),
                 "last_update_rate": int(time.time()),
@@ -175,6 +194,18 @@ class MockRouter:
         def iface(name: str, ssid: str, guest: bool, on: bool, enc: str = "psk2") -> dict[str, Any]:
             return {"name": name, "ssid": ssid, "enabled": on, "encryption": enc, "guest": guest, "hidden": False,
                     "key": "mock-wifi-key", "bssid": "D2:00:00:" + ":".join(secrets.token_hex(1).upper() for _ in range(3))}
+        if self.model == "be6500":
+            def be(name: str, ssid: str, on: bool, kind: str = "") -> dict[str, Any]:
+                return {**iface(name, ssid, kind == "guest", on), "iot": kind == "iot"}
+            self.bands = [
+                {"band": "2G", "device": "wifi0", "channel": 11, "hwmode": "11b/g/n/ax/be", "htmode": "20",
+                 "ifaces": [be("wifi2g", "MOCK-BE6500", True), be("guest2g", "MOCK-BE6500-Guest", False, "guest"),
+                            be("iot2g", "MOCK-BE6500-IoT", False, "iot")]},
+                {"band": "5G", "device": "wifi1", "channel": 0, "hwmode": "11a/n/ac/ax/be", "htmode": "160",
+                 "ifaces": [be("wifi5g", "MOCK-BE6500-5G", True), be("guest5g", "MOCK-BE6500-5G-Guest", True, "guest"),
+                            be("iot5g", "MOCK-BE6500-5G-IoT", False, "iot")]},
+            ]
+            return
         bands = [{"band": "2G", "device": "radio0", "channel": 0, "hwmode": "11g/n", "htmode": "auto",
                   "ifaces": [iface("default_radio0", "MOCK-8f2", False, True), iface("guest2g", "MOCK-8f2-Guest", True, False)]},
                  {"band": "5G", "device": "radio1", "channel": 0, "hwmode": "11a/n/ac", "htmode": "80",
@@ -276,6 +307,11 @@ class MockRouter:
 
     # ---------------------------------------------------------------- methods
     def system_get_info(self, p: dict) -> dict:
+        if self.model == "be6500":
+            return {"vendor": "GL.iNet", "model": "be6500", "mac": self.mac, "firmware_version": self.firmware,
+                    "firmware_type": "release", "country_code": "CN", "cpu_num": 4,
+                    "board_info": {"model": "GL-BE6500", "hostname": "GL-BE6500", "kernel_version": "5.4.213",
+                                   "openwrt_version": "OpenWrt 23.05-SNAPSHOT"}}
         return {"vendor": "GL.iNet", "model": "sft1200", "mac": self.mac, "firmware_version": self.firmware,
                 "board_info": {"model": "GL-MOCK1200", "hostname": "GL-MOCK1200", "kernel_version": "5.4.238",
                                "openwrt_version": "OpenWrt 21.02-SNAPSHOT"}}
@@ -284,7 +320,8 @@ class MockRouter:
         self._tick()
         now = time.time()
         wifi = [{"band": b["band"], "mld": False, "ssid": i["ssid"], "encryption": i["encryption"], "hidden": False,
-                 "passwd": i["key"], "guest": i["guest"], "name": i["name"], "channel": 0, "up": i["enabled"]}
+                 "passwd": i["key"], "guest": i["guest"], "name": i["name"], "channel": 0, "up": i["enabled"],
+                 **({"iot": i["iot"]} if "iot" in i else {})}
                 for b in self.bands for i in b["ifaces"]]
         online = [c for c in self.clients if c["online"]]
         return {
@@ -343,11 +380,36 @@ class MockRouter:
     def lan_add_static_bind(self, p: dict) -> list:
         if not all(isinstance(p.get(k), str) and p[k] for k in ("mac", "ip", "name")):
             raise RpcError(-32602, "Invalid params")
-        self.static_binds.append({"mac": p["mac"], "ip": p["ip"], "name": p["name"]})
+        if self.model == "be6500":  # listed back as {mac (lower case), ip, tag}
+            self.static_binds.append({"mac": p["mac"].lower(), "ip": p["ip"], "tag": p["name"]})
+        else:
+            self.static_binds.append({"mac": p["mac"], "ip": p["ip"], "name": p["name"]})
         return []
 
     def lan_remove_static_bind(self, p: dict) -> list:
-        raise RpcError(-32602, "Invalid params")  # as on the real firmware
+        raise RpcError(-32602, "Invalid params")  # as on the GL-SFT1200 on 4.8.3
+
+    def lan_remove_static_bind_be6500(self, p: dict) -> list:
+        mac = p.get("mac")
+        if not isinstance(mac, str) or not mac or p.get("mode") != 0 or isinstance(p.get("mode"), bool):
+            raise RpcError(-32602, "Invalid params")  # what the router says without the mode its own admin UI sends (0)
+        self.static_binds = [b for b in self.static_binds if str(b.get("mac", "")).upper() != mac.upper()]
+        return []
+
+    def clients_set_info(self, p: dict) -> list:
+        mac, alias = p.get("mac"), p.get("alias")
+        if not isinstance(mac, str) or not isinstance(alias, str) or not isinstance(p.get("class"), str):
+            raise RpcError(-32602, "Invalid params")
+        if len(alias) > 32 or "," in alias or '"' in alias:
+            raise RpcError(-32602, "Invalid params")  # the admin UI refuses these too
+        client = next((c for c in self.clients if c["mac"].upper() == mac.upper()), None)
+        if client is None:
+            raise RpcError(-32602, "Invalid params")
+        client["alias"] = alias
+        for b in self.static_binds:  # the reservation of a client takes its new name as well
+            if str(b.get("mac", "")).upper() == mac.upper():
+                b["tag"] = alias
+        return []
 
     def bwl_get_config(self, p: dict) -> dict:
         out: dict[str, Any] = {"mode": self.blacklist_mode}
@@ -429,12 +491,13 @@ def main() -> None:
     parser.add_argument("--mac", default="94:83:C4:00:00:01")
     parser.add_argument("--clients", type=int, default=6)
     parser.add_argument("--mode", default="router")
-    parser.add_argument("--alg", type=int, default=1, choices=(1, 5, 6))
+    parser.add_argument("--model", default="sft1200", choices=MODELS)
+    parser.add_argument("--alg", type=int, default=None, choices=(1, 5, 6), help="default: 1 (sft1200), 5 (be6500)")
     parser.add_argument("--hash-method", default="sha256", choices=("md5", "sha256", "sha512"))
     parser.add_argument("--wifi", default="dual", choices=("dual", "tri", "single", "no_guest"))
     args = parser.parse_args()
     router = MockRouter(password=args.password, mac=args.mac, clients=args.clients, mode=args.mode, alg=args.alg,
-                        hash_method=args.hash_method, wifi=args.wifi)
+                        hash_method=args.hash_method, wifi=args.wifi, model=args.model)
     server = ThreadingHTTPServer((args.host, args.port), make_handler(router))
     server.daemon_threads = True
     print(f"mock GL.iNet router on http://{args.host}:{args.port}/rpc  (root / {args.password})", flush=True)

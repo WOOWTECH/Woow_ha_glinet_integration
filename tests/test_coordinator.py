@@ -590,9 +590,10 @@ async def test_client_device_names_follow_the_router(hass: HomeAssistant, coordi
 
 @pytest.mark.parametrize(
     ("name", "alias", "expected"),
-    [("Name", "Alias", "Name"), ("", "Alias", "Alias"), (None, "Alias", "Alias"), ("", "", "AA:BB:CC:00:00:03"), (None, None, "AA:BB:CC:00:00:03")],
+    [("Name", "Alias", "Alias"), ("Name", "", "Name"), ("Name", None, "Name"), ("", "Alias", "Alias"), (None, "Alias", "Alias"),
+     ("", "", "AA:BB:CC:00:00:03"), (None, None, "AA:BB:CC:00:00:03")],
 )
-async def test_client_device_name_falls_back_to_alias_then_mac(hass: HomeAssistant, coordinator: GlinetCoordinator, router: MockRouter,
+async def test_client_device_name_is_the_router_name_then_the_hostname_then_the_mac(hass: HomeAssistant, coordinator: GlinetCoordinator, router: MockRouter,
                                                               name: Any, alias: Any, expected: str) -> None:
     router.clients[3]["name"], router.clients[3]["alias"] = name, alias
     await coordinator.async_refresh()

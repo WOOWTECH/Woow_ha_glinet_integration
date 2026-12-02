@@ -16,7 +16,7 @@ from homeassistant.helpers.event import async_track_time_interval
 
 from .activity import ActivityLog
 from .api import GlinetApiError
-from .const import DOMAIN, LIVE_INTERVAL, MODE_ROUTER
+from .const import DOMAIN, LIVE_INTERVAL, METHOD_REMOVE_STATIC_BIND, METHOD_SET_CLIENT_INFO, MODE_ROUTER
 from .sanitize import as_dict, as_float, as_int, dicts
 
 if TYPE_CHECKING:
@@ -118,10 +118,11 @@ def router_snapshot(coordinator: GlinetCoordinator, with_history: bool = False) 
         "static_binds": [{"mac": b.get("mac"), "ip": b.get("ip"), "name": b.get("name")} for b in data.static_binds],
         "blocklist": {"mode": data.blacklist_mode, "black": data.black_mac, "white": data.white_mac},
         "auth_failed": coordinator.auth_failed,
-        # Features this firmware lacks (the router answered "Method not found") are hidden in the panel.
-        # lan.remove_static_bind is broken on the firmware this was written against (always "Invalid params").
+        # Features this firmware lacks (the router answered "Method not found") are hidden in the panel, and so are
+        # the two writes it turned down (removing a fixed IP, renaming a device), see const.py.
         "features": {
-            "static_ip_remove": False,
+            "static_ip_remove": METHOD_REMOVE_STATIC_BIND not in coordinator.unsupported,
+            "client_rename": METHOD_SET_CLIENT_INFO not in coordinator.unsupported,
             "wan_speed": "clients.get_wan_speed" not in coordinator.unsupported,
             "clients": "clients.get_list" not in coordinator.unsupported,
             "wifi": "wifi.get_config" not in coordinator.unsupported,

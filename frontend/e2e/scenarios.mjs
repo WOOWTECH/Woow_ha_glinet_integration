@@ -133,5 +133,45 @@ for (const [label, opts] of [["phone-dark", { w: 412, h: 915, dark: true, lang: 
   check(`[${label}] no console errors`, problems.length === 0, problems.join(";"));
   await ctx.close();
 }
+// ---- a firmware that can remove fixed IPs and rename devices (GL-BE6500): the buttons are there and send the commands ----
+{
+  const { page, ctx, problems } = await open("be6500");
+  await page.locator("button.tab", { hasText: "Access" }).click();
+  await sleep(300);
+  const fixedCard = page.locator("woow-glinet-access .card", { hasText: "Fixed IP addresses" });
+  const removes = fixedCard.locator(".item button", { hasText: "Remove" });
+  const nRemove = await removes.count();
+  const nFixed = await fixedCard.locator(".item").count();
+  check("every fixed IP has a Remove button", nFixed > 0 && nRemove === nFixed, `remove=${nRemove} fixed=${nFixed}`);
+  check("no 'why can't I remove' note", (await page.locator("woow-glinet-access details").count()) === 0);
+  await removes.first().click();
+  await sleep(300);
+  const removed = await page.evaluate(() => window.__calls.filter((m) => m.type === "woow_glinet/static_ip/remove"));
+  check("Remove sends woow_glinet/static_ip/remove", removed.length === 1 && /^[0-9A-F:]{17}$/i.test(removed[0].mac), JSON.stringify(removed));
+  await page.screenshot({ path: `${out}/s-be6500-access.png` });
+  await page.locator("button.tab", { hasText: "Devices" }).click();
+  await sleep(300);
+  await page.locator("woow-glinet-clients .client .actions button", { hasText: "Rename" }).first().click();
+  await sleep(300);
+  check("Rename opens a dialog", (await page.locator(".dialog").count()) === 1);
+  await page.screenshot({ path: `${out}/s-be6500-rename.png` });
+  await page.locator(".dialog input").first().fill("Desk PC");
+  await page.locator(".dialog button.primary").click();
+  await sleep(400);
+  const renamed = await page.evaluate(() => window.__calls.filter((m) => m.type === "woow_glinet/client/rename"));
+  check("Save sends woow_glinet/client/rename with the new name", renamed.length === 1 && renamed[0].name === "Desk PC", JSON.stringify(renamed));
+  check("the dialog closes after saving", (await page.locator(".dialog").count()) === 0);
+  check("no console errors (be6500)", problems.length === 0, problems.join(";"));
+  await ctx.close();
+}
+// ---- the SFT1200 fixture keeps the explanation and offers no Remove ----
+{
+  const { page, ctx } = await open("many");
+  await page.locator("button.tab", { hasText: "Access" }).click();
+  await sleep(300);
+  check("firmware that cannot remove: no Remove button", (await page.locator("woow-glinet-access .item button", { hasText: "Remove" }).count()) === 0);
+  check("firmware that cannot remove: the note explains why", (await page.locator("woow-glinet-access details").count()) === 1);
+  await ctx.close();
+}
 await browser.close();
 console.log(failed ? `\n${failed} FAILED` : "\nALL PASSED");

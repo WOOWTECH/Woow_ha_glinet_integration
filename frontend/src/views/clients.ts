@@ -1,5 +1,5 @@
 // Devices tab: every device the router knows, with live speed, totals and the controls
-// (block, fixed IP, forget an offline one).
+// (block, fixed IP, rename, forget an offline one).
 
 import { LitElement, css, html, nothing } from "lit";
 import { property, state } from "lit/decorators.js";
@@ -17,6 +17,7 @@ const FILTERS: Filter[] = ["all", "online", "offline", "blocked"];
 const SORTS: Sort[] = ["name", "speed", "total", "ip"];
 const value = (e: Event) => (e.target as HTMLInputElement).value;
 const ipNumber = (ip: string) => ip.split(".").reduce((n, part) => n * 256 + (Number(part) || 0), 0);
+const NAME_MAX = 32; // what the router accepts for a device name (backend: const.CLIENT_NAME_MAX)
 
 export class WoowGlinetClients extends LitElement {
   @property({ attribute: false }) router!: Router;
@@ -36,6 +37,11 @@ export class WoowGlinetClients extends LitElement {
   @state() private fixName = "";
   @state() private fixError = "";
   @state() private fixBusy = false;
+  // rename dialog (the name is saved on the router: clients.set_info)
+  @state() private renaming: Client | null = null;
+  @state() private renameName = "";
+  @state() private renameError = "";
+  @state() private renameBusy = false;
 
   static styles = [
     shared,
@@ -244,6 +250,30 @@ export class WoowGlinetClients extends LitElement {
     }
   }
 
+  private startRename(c: Client): void {
+    this.renaming = c;
+    // a hostname the device reports can be longer than the router accepts: start from what fits
+    this.renameName = clientName(c) === c.mac ? "" : clientName(c).slice(0, NAME_MAX);
+    this.renameError = "";
+  }
+
+  private async confirmRename(): Promise<void> {
+    const c = this.renaming;
+    const name = this.renameName.trim();
+    if (!c || this.renameBusy || !name) return;
+    this.renameBusy = true;
+    this.renameError = "";
+    try {
+      await this.api.renameClient(this.router.entry_id, c.mac, name);
+      notify(this, this.t("renamed", { name }));
+      this.renaming = null;
+    } catch (err) {
+      this.renameError = explain(err, this.t);
+    } finally {
+      this.renameBusy = false;
+    }
+  }
+
   // ---- rendering ------------------------------------------------------------------------
   private renderClient(c: Client) {
     const t = this.t;
@@ -252,7 +282,7 @@ export class WoowGlinetClients extends LitElement {
     return html`<div class="client ${c.online ? "" : "off"}">
       <div class="row" style="flex-wrap:nowrap">
         <span class="dot ${c.blocked ? "bad" : c.online ? "on" : ""}" title=${c.online ? "" : t("offline")}></span>
-        <span class="name grow" title=${clientName(c)}>${c.name || c.alias || t("unnamed")}</span>
+        <span class="name grow" title=${clientName(c)}>${c.alias || c.name || t("unnamed")}</span>
         ${c.iface ? html`<span class="chip">${ifaceLabel(c.iface, t)}</span>` : nothing}
       </div>
       <div class="row">
@@ -260,7 +290,9 @@ export class WoowGlinetClients extends LitElement {
         ${c.static_ip ? html`<span class="chip info">${t("chip_static", { ip: c.static_ip })}</span>` : nothing}
         ${c.limit_rx || c.limit_tx ? html`<span class="chip warn">${t("chip_limit")}</span>` : nothing}
       </div>
-      <div class="muted"><span class="mono">${c.ip || "—"}</span> · <span class="mono">${c.mac}</span></div>
+      <div class="muted"><span class="mono">${c.ip || "—"}</span> · <span class="mono">${c.mac}</span>${c.alias && c.name && c.alias !== c.name
+        ? html` · ${t("reported_as", { name: c.name })}`
+        : nothing}</div>
       <div class="row stats">
         ${c.online
           ? html`<span class="rx">↓ ${formatRate(c.rx)}</span><span class="tx">↑ ${formatRate(c.tx)}</span>
@@ -273,6 +305,7 @@ export class WoowGlinetClients extends LitElement {
           ? html`<button ?disabled=${busy} @click=${() => this.setBlocked(c, false)}>${t("act_unblock")}</button>`
           : html`<button class="danger" ?disabled=${busy} @click=${() => this.block(c)}>${t("act_block")}</button>`}
         <button ?disabled=${!!c.static_ip} title=${c.static_ip ? t("already_static", { ip: c.static_ip }) : ""} @click=${() => this.startFix(c)}>${t("act_static")}</button>
+        ${this.router.features.client_rename ? html`<button @click=${() => this.startRename(c)}>${t("act_rename")}</button>` : nothing}
         ${c.online ? nothing : html`<button class="danger" @click=${() => this.forget(c)}>${t("act_forget")}</button>`}
         <span class="grow"></span>
         <button class="link" @click=${() => this.toggleDetails(c)}>${t("act_details")} ${expanded ? "▴" : "▾"}</button>
@@ -313,6 +346,31 @@ export class WoowGlinetClients extends LitElement {
     </div>`;
   }
 
+  private renderRenameDialog() {
+    const c = this.renaming;
+    if (!c) return nothing;
+    const t = this.t;
+    const close = () => (this.renaming = null);
+    return html`<div class="scrim" @click=${(e: Event) => e.target === e.currentTarget && close()}
+        @keydown=${(e: KeyboardEvent) => e.key === "Escape" && close()}>
+      <div class="dialog" role="dialog" aria-modal="true" aria-label=${t("rename_title", { name: clientName(c) })}>
+        <h2>${t("rename_title", { name: clientName(c) })}</h2>
+        <div class="muted">${t("rename_hint")}</div>
+        <div class="mono muted">${c.mac}</div>
+        <label>${t("device_name")}
+          <input maxlength=${NAME_MAX} .value=${this.renameName} @input=${(e: Event) => (this.renameName = value(e))}
+            @keydown=${(e: KeyboardEvent) => e.key === "Enter" && this.confirmRename()} />
+        </label>
+        ${this.renameError ? html`<div class="error">${this.renameError}</div>` : nothing}
+        <div class="row">
+          <span class="grow"></span>
+          <button @click=${close}>${t("cancel")}</button>
+          <button class="primary" ?disabled=${this.renameBusy || !this.renameName.trim()} @click=${() => this.confirmRename()}>${t("save")}</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
   render() {
     const t = this.t;
     const rows = this.visible();
@@ -337,7 +395,7 @@ export class WoowGlinetClients extends LitElement {
           ? html`<div class="empty">${this.router.clients.length ? t("clients_empty") : t("clients_none")}</div>`
           : html`<div class="list">${repeat(rows, (c) => c.mac, (c) => this.renderClient(c))}</div>`}
       </div>
-      ${this.renderFixDialog()}`;
+      ${this.renderFixDialog()}${this.renderRenameDialog()}`;
   }
 }
 

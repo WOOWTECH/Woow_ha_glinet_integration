@@ -51,6 +51,10 @@
     "remove_static_ip": {
       "name": "移除固定 IP",
       "description": "移除某個裝置的 DHCP 固定 IP 綁定。"
+    },
+    "set_client_name": {
+      "name": "改裝置名稱",
+      "description": "改掉路由器上某個裝置的名稱，Home Assistant 的裝置名稱會跟著變。"
     }
   },
   "options": {

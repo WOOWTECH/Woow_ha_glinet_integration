@@ -50,7 +50,11 @@
     },
     "remove_static_ip": {
       "name": "Remove static IP",
-      "description": "Remove a device's DHCP static lease."
+      "description": "Remove a device's DHCP static lease (fixed IP)."
+    },
+    "set_client_name": {
+      "name": "Set device name",
+      "description": "Rename a device on the router; Home Assistant's device name follows."
     }
   },
   "options": {

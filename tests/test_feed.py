@@ -257,7 +257,8 @@ FEATURES = [
 
 async def test_features_are_all_on_for_a_complete_firmware(coordinator: GlinetCoordinator) -> None:
     assert router_snapshot(coordinator)["features"] == {
-        "static_ip_remove": False,  # lan.remove_static_bind answers "Invalid params" on the firmware this was written for
+        # the two writes not every firmware takes are offered until the router turns them down (test_be6500.py)
+        "static_ip_remove": True, "client_rename": True,
         "wan_speed": True, "clients": True, "wifi": True, "static_ip": True, "blocklist": True,
     }  # fmt: skip
 
@@ -269,7 +270,7 @@ async def test_a_missing_method_switches_its_feature_off(setup_router: Any, worl
     entry = await setup_router("192.0.2.30", router=router)
     features = router_snapshot(entry.runtime_data.coordinator)["features"]
     assert features[feature] is False
-    assert all(v for k, v in features.items() if k not in (feature, "static_ip_remove")), "only that one feature goes"
+    assert all(v for k, v in features.items() if k != feature), "only that one feature goes"
 
 
 async def test_snapshot_reports_auth_failed(coordinator: GlinetCoordinator) -> None:

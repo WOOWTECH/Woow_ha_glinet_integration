@@ -81,7 +81,8 @@ export interface Router {
   blocklist: { mode: string; black: string[]; white: string[] };
   auth_failed: boolean;
   features: {
-    static_ip_remove: boolean;
+    static_ip_remove: boolean; // off once the firmware turned lan.remove_static_bind down
+    client_rename: boolean; // off once the firmware turned clients.set_info down
     wan_speed: boolean;
     clients: boolean;
     wifi: boolean;
@@ -169,6 +170,14 @@ export class Api {
     return this.hass().callWS({ type: "woow_glinet/static_ip/add", entry_id: entryId, mac, ip, name });
   }
 
+  removeStaticIp(entryId: string, mac: string): Promise<void> {
+    return this.hass().callWS({ type: "woow_glinet/static_ip/remove", entry_id: entryId, mac });
+  }
+
+  renameClient(entryId: string, mac: string, name: string): Promise<void> {
+    return this.hass().callWS({ type: "woow_glinet/client/rename", entry_id: entryId, mac, name });
+  }
+
   reboot(entryId: string): Promise<void> {
     return this.hass().callWS({ type: "woow_glinet/reboot", entry_id: entryId });
   }
@@ -211,7 +220,7 @@ export function define(name: string, cls: CustomElementConstructor): void {
   }
 }
 
-/** A client's display name: its name, else its alias, else its MAC. */
+/** A client's display name: the name set on the router (alias), else the hostname it reports (name), else its MAC. */
 export function clientName(c: Pick<Client, "name" | "alias" | "mac">): string {
-  return c.name || c.alias || c.mac;
+  return c.alias || c.name || c.mac;
 }

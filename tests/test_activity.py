@@ -287,7 +287,7 @@ async def test_no_user_when_nobody_is_logged_in(hass: HomeAssistant, origin: Ori
 
 # ------------------------------------------------------------------------------------------- the English line
 def test_every_message_has_a_template() -> None:
-    assert len(MESSAGES) == 14
+    assert len(MESSAGES) == 18
     for msg, template in MESSAGES.items():
         assert isinstance(template, str) and template, msg
 
@@ -296,6 +296,11 @@ def test_every_message_has_a_template() -> None:
     ("msg", "args", "expected"),
     [
         ("wifi_on", {"ssid": "Home", "iface": "default_radio0"}, 'WiFi "Home" (default_radio0) turned on'),
+        ("static_ip_removed", {"ip": "192.168.8.51", "name": "Desk PC", "mac": "AA:BB:CC:00:00:01"},
+         "Removed the fixed IP 192.168.8.51 of Desk PC (AA:BB:CC:00:00:01)"),
+        ("client_renamed", {"old": "MacBook Pro", "name": "Desk PC", "mac": "AA:BB:CC:00:00:01"},
+         'Renamed MacBook Pro to "Desk PC" (AA:BB:CC:00:00:01)'),
+        ("rename_failed", {"mac": "AA:BB:CC:00:00:01", "error": "no"}, "Could not rename AA:BB:CC:00:00:01: no"),
         ("wifi_off", {"ssid": "Home", "iface": "guest2g"}, 'WiFi "Home" (guest2g) turned off'),
         ("wifi_ssid", {"ssid": "New", "iface": "default_radio1"}, 'WiFi default_radio1: name changed to "New"'),
         ("wifi_key", {"ssid": "Home", "iface": "default_radio0"}, 'WiFi "Home" (default_radio0): password changed'),

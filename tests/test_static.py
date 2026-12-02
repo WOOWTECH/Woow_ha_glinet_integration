@@ -133,7 +133,7 @@ def test_every_error_and_abort_reason_the_flows_can_produce_is_translated() -> N
 
 def test_the_service_translations() -> None:
     for tree in (EN, ZH):
-        assert set(tree["services"]) == {"add_static_ip", "remove_static_ip"}
+        assert set(tree["services"]) == {"add_static_ip", "remove_static_ip", "set_client_name"}
         for service in tree["services"].values():
             assert service["name"] and service["description"]
 
@@ -170,8 +170,8 @@ def test_wifi_entity_names_use_the_ssid_placeholder() -> None:
 SERVICES = yaml.safe_load((PACKAGE / "services.yaml").read_text(encoding="utf-8"))
 
 
-def test_services_yaml_parses_and_names_the_two_services() -> None:
-    assert set(SERVICES) == {"add_static_ip", "remove_static_ip"}
+def test_services_yaml_parses_and_names_the_three_services() -> None:
+    assert set(SERVICES) == {"add_static_ip", "remove_static_ip", "set_client_name"}
 
 
 async def test_every_service_in_services_yaml_is_registered_and_vice_versa(hass: HomeAssistant, entry: MockConfigEntry) -> None:
@@ -180,7 +180,8 @@ async def test_every_service_in_services_yaml_is_registered_and_vice_versa(hass:
 
 @pytest.mark.parametrize(
     ("service", "schema"),
-    [("add_static_ip", services.ADD_STATIC_IP_SCHEMA), ("remove_static_ip", services.REMOVE_STATIC_IP_SCHEMA)],
+    [("add_static_ip", services.ADD_STATIC_IP_SCHEMA), ("remove_static_ip", services.REMOVE_STATIC_IP_SCHEMA),
+     ("set_client_name", services.SET_CLIENT_NAME_SCHEMA)],
 )
 def test_the_yaml_fields_are_the_schema_fields(service: str, schema: vol.Schema) -> None:
     fields = SERVICES[service]["fields"]
@@ -204,8 +205,9 @@ def test_service_names_and_descriptions_exist() -> None:
 
 async def test_home_assistant_loads_the_service_descriptions(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     descriptions = await async_get_all_descriptions(hass)
-    assert set(descriptions[DOMAIN]) == {"add_static_ip", "remove_static_ip"}
+    assert set(descriptions[DOMAIN]) == {"add_static_ip", "remove_static_ip", "set_client_name"}
     assert set(descriptions[DOMAIN]["add_static_ip"]["fields"]) == {"device_id", "mac", "ip", "name"}
+    assert set(descriptions[DOMAIN]["set_client_name"]["fields"]) == {"device_id", "mac", "name"}
 
 
 # ===================================================================================== manifest and HACS

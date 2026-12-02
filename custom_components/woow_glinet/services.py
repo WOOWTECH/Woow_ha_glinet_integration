@@ -18,6 +18,7 @@ from .const import (
     DOMAIN,
     SERVICE_ADD_STATIC_IP,
     SERVICE_REMOVE_STATIC_IP,
+    SERVICE_SET_CLIENT_NAME,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -37,6 +38,14 @@ REMOVE_STATIC_IP_SCHEMA = vol.Schema(
     {
         vol.Required(ATTR_DEVICE_ID): cv.string,
         vol.Required(ATTR_MAC): cv.string,
+    }
+)
+
+SET_CLIENT_NAME_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_DEVICE_ID): cv.string,
+        vol.Required(ATTR_MAC): cv.string,
+        vol.Required(ATTR_NAME): cv.string,
     }
 )
 
@@ -67,19 +76,15 @@ def async_register_services(hass: HomeAssistant) -> None:
         )
 
     async def _async_remove_static_ip(call: ServiceCall) -> None:
-        # 2026-10-22 實測過：lan.remove_static_bind 不管傳什麼參數組合都回
-        # "Invalid params"(還會額外帶一個沒查到合法值的 "invalid mode" 錯誤)，
-        # 這個方法在這台裝置的韌體上無法透過 API 正常運作。lan 物件也沒有
-        # get_config/set_config 可以整批重寫 static_bind_list 繞過去(跟
-        # black_white_list 的解除封鎖不是同一種修法)。先誠實回報限制,
-        # 真要移除固定 IP 綁定,目前只能 SSH 進裝置手動 uci delete。
-        await _resolve(call)  # 仍檢查 device_id 有效,维持跟其他服務一致的錯誤行為
-        raise HomeAssistantError(
-            "這台路由器的韌體上，移除固定 IP 綁定的 API（lan.remove_static_bind）實測"
-            "無法正常運作（永遠回 Invalid params）。目前沒有找到替代的 API 寫法，"
-            "要移除的話請用 SSH 手動處理：uci delete dhcp.@host[N]（N 用 "
-            "'uci show dhcp' 對照 mac 找出來）→ uci commit dhcp → "
-            "/etc/init.d/dnsmasq restart。"
+        # lan.remove_static_bind wants {mac, mode: 0} (what the router's own admin UI sends; a GL-BE6500 on 4.9.2 takes
+        # it). A GL-SFT1200 on 4.8.3 answers "Invalid params" to anything: then the error explains the manual way (SSH).
+        coordinator = await _resolve(call)
+        await coordinator.actions.remove_static_ip(call.data[ATTR_MAC], origin=Origin("service", call.context))
+
+    async def _async_set_client_name(call: ServiceCall) -> None:
+        coordinator = await _resolve(call)
+        await coordinator.actions.rename_client(
+            call.data[ATTR_MAC], call.data[ATTR_NAME], origin=Origin("service", call.context)
         )
 
     # Changing the router is for administrators only (a read-only user must not reserve addresses through the API).
@@ -92,4 +97,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         SERVICE_REMOVE_STATIC_IP,
         _async_remove_static_ip,
         schema=REMOVE_STATIC_IP_SCHEMA,
+    )
+    async_register_admin_service(
+        hass, DOMAIN, SERVICE_SET_CLIENT_NAME, _async_set_client_name, schema=SET_CLIENT_NAME_SCHEMA
     )

@@ -36,7 +36,7 @@ export function router(over = {}) {
     ],
     clients, static_binds: clients.filter((c) => c.static_ip).slice(0, 4).map((c) => ({ mac: c.mac, ip: c.ip, name: c.name || "unnamed" })),
     blocklist: { mode: "black", black: [clients[7].mac, clients[18].mac, "DE:AD:BE:EF:00:01"], white: [] },
-    auth_failed: false, features: { static_ip_remove: false, wan_speed: true, clients: true, wifi: true, static_ip: true, blocklist: true }, history: { wan: wanHistory() }, ...over,
+    auth_failed: false, features: { static_ip_remove: false, client_rename: true, wan_speed: true, clients: true, wifi: true, static_ip: true, blocklist: true }, history: { wan: wanHistory() }, ...over,
   };
 }
 
@@ -59,10 +59,14 @@ const longnames = () => {
 };
 export const scenarios = {
   authfailed: () => ({ snapshot: { routers: [router({ auth_failed: true, available: false })], activity: [], live_interval: 5 } }),
-  nofeatures: () => ({ snapshot: { routers: [router({ features: { static_ip_remove: false, wan_speed: false, clients: true, wifi: true, static_ip: false, blocklist: true } })], activity: [], live_interval: 5 } }),
-  nowifi: () => ({ snapshot: { routers: [router({ features: { static_ip_remove: false, wan_speed: true, clients: false, wifi: false, static_ip: false, blocklist: false }, clients: [], wifi: [] })], activity: [], live_interval: 5 } }),
+  nofeatures: () => ({ snapshot: { routers: [router({ features: { static_ip_remove: false, client_rename: true, wan_speed: false, clients: true, wifi: true, static_ip: false, blocklist: true } })], activity: [], live_interval: 5 } }),
+  nowifi: () => ({ snapshot: { routers: [router({ features: { static_ip_remove: false, client_rename: true, wan_speed: true, clients: false, wifi: false, static_ip: false, blocklist: false }, clients: [], wifi: [] })], activity: [], live_interval: 5 } }),
   longnames,
   many: () => ({ snapshot: { routers: [router()], activity: activity(), live_interval: 5 } }),
+  // a firmware that can remove fixed IPs and rename devices (a GL-BE6500 on 4.9.2)
+  be6500: () => ({ snapshot: { routers: [router({ title: "GL-BE6500", model: "GL-BE6500", hostname: "GL-BE6500", firmware: "4.9.2",
+    features: { static_ip_remove: true, client_rename: true, wan_speed: true, clients: true, wifi: true, static_ip: true, blocklist: true } })],
+    activity: activity(), live_interval: 5 } }),
   ap: () => ({ snapshot: { routers: [router({ mode: "ap", wan: { online: true, links: ["wwan"], rx: 0, tx: 0 }, clients: [], history: { wan: [] } })], activity: activity(), live_interval: 5 } }),
   multi: () => ({ snapshot: { routers: [router(), router({ entry_id: "r2", title: "GL-SFT1200 (office)", host: "192.0.2.46", available: false, clients: [client(1), client(2)], blocklist: { mode: "black", black: [], white: [] }, static_binds: [] })], activity: activity(), live_interval: 5 } }),
   white: () => ({ snapshot: { routers: [router({ blocklist: { mode: "white", black: [], white: ["AA:BB:CC:00:00:01", "AA:BB:CC:00:00:02"] } })], activity: activity(), live_interval: 5 } }),

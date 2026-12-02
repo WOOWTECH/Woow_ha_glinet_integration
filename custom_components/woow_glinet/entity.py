@@ -48,7 +48,7 @@ class GlinetClientEntity(CoordinatorEntity[GlinetCoordinator]):
     def _client_name(self) -> str:
         client = self._client_data()
         if client:
-            return client.get("name") or client.get("alias") or self._mac
+            return client.get("alias") or client.get("name") or self._mac
         return self._mac
 
 

@@ -100,6 +100,8 @@ export const en = {
   act_unblock: "Unblock",
   act_static: "Fixed IP…",
   act_forget: "Forget",
+  act_rename: "Rename…",
+  act_remove_static: "Remove",
   act_details: "Details",
   act_copy_mac: "Copy MAC",
   block_title: "Block {name}?",
@@ -119,11 +121,17 @@ export const en = {
   history_empty: "Not enough samples yet.",
   static_title: "Fixed IP for {name}",
   static_hint:
-    "The router will always give this device this address (a DHCP reservation). This router's API cannot remove it again from here.",
+    "The router will always give this device this address (a DHCP reservation). It can be removed again under Access, if the router's firmware allows it.",
   ip_address: "IP address",
   device_name: "Name",
   static_saved: "Fixed IP {ip} is set",
   already_static: "Already has a fixed IP ({ip})",
+  rename_title: "Rename {name}",
+  rename_hint:
+    "The name is saved on the router, so its own admin page shows it too, and Home Assistant follows. At most 32 characters, no commas or double quotes.",
+  renamed: "Renamed to {name}",
+  reported_as: "reports itself as {name}",
+  static_removed: "Removed the fixed IP {ip}",
 
   // Wi-Fi
   band_2g: "2.4 GHz",
@@ -162,7 +170,7 @@ export const en = {
   static_add_title: "Add a fixed IP",
   static_remove_why: "Why can't I remove one?",
   static_remove_text:
-    "On this firmware the router's remove call (lan.remove_static_bind) always answers “Invalid params”, so it cannot be done through the API. To remove one, log in to the router over SSH, find its number with `uci show dhcp`, then run `uci delete dhcp.@host[N]`, `uci commit dhcp` and `/etc/init.d/dnsmasq restart`.",
+    "This router's firmware turned the remove call down (lan.remove_static_bind answered “Invalid params”), so it cannot be done through the API. To remove one, log in to the router over SSH, find its number with `uci show dhcp`, then run `uci delete dhcp.@host[N]`, `uci commit dhcp` and `/etc/init.d/dnsmasq restart`.",
 
   // activity
   activity_hint:
@@ -186,6 +194,10 @@ export const en = {
   log_forget_failed: "Could not forget {mac}: {error}",
   log_rebooted: "Rebooted {router}",
   log_reboot_failed: "Could not reboot {router}: {error}",
+  log_static_ip_removed: "Removed the fixed IP {ip} of {name} ({mac})",
+  log_static_ip_remove_failed: "Could not remove the fixed IP of {mac}: {error}",
+  log_client_renamed: "Renamed {old} to “{name}” ({mac})",
+  log_rename_failed: "Could not rename {mac}: {error}",
 
   // errors (ActionError codes)
   err_invalid_mac: "That is not a valid MAC address.",
@@ -199,9 +211,15 @@ export const en = {
   err_ip_outside_lan:
     "That address cannot be used: it must be inside the router's LAN range and not the network, broadcast or router address.",
   err_mac_already_bound:
-    "That device already has a fixed IP, and this router's API cannot remove the old one, so it is not added twice.",
+    "That device already has a fixed IP. Remove the old one first to change it.",
   err_ip_already_bound: "That address is already given to another device.",
   err_client_online: "Only offline devices can be forgotten.",
+  err_not_bound: "That device has no fixed IP.",
+  err_static_ip_remove_unsupported:
+    "This router's firmware does not accept removing a fixed IP. Remove it over SSH (see the note under the fixed IP list).",
+  err_bad_client_name: "A device name is at most 32 characters, without commas, double quotes or control characters.",
+  err_no_such_client: "The router does not know that device.",
+  err_rename_unsupported: "This router's firmware cannot rename devices. Rename it on the router's own admin page.",
   err_auth_failed: "The router rejected the stored login. Re-authenticate under Settings › Devices & services.",
   err_api_error: "The router reported an error",
   err_not_loaded: "That router is not loaded.",
@@ -308,6 +326,8 @@ export const zh: Record<Key, string> = {
   act_unblock: "解除封鎖",
   act_static: "固定 IP…",
   act_forget: "移除記錄",
+  act_rename: "改名稱…",
+  act_remove_static: "移除",
   act_details: "詳細",
   act_copy_mac: "複製 MAC",
   block_title: "要封鎖「{name}」嗎？",
@@ -325,11 +345,16 @@ export const zh: Record<Key, string> = {
   history_title: "最近的流量",
   history_empty: "資料還不夠。",
   static_title: "為「{name}」設定固定 IP",
-  static_hint: "路由器之後都會把這個位址給這台裝置（DHCP 固定租約）。注意：這台路由器的 API 沒辦法從這裡再移除它。",
+  static_hint: "路由器之後都會把這個位址給這台裝置（DHCP 固定租約）。之後可以在「存取控制」移除（路由器韌體支援的話）。",
   ip_address: "IP 位址",
   device_name: "名稱",
   static_saved: "已設定固定 IP {ip}",
   already_static: "已經有固定 IP（{ip}）",
+  rename_title: "幫「{name}」改名稱",
+  rename_hint: "名稱存在路由器上，路由器自己的管理頁面也會顯示，Home Assistant 的裝置名稱也跟著變。最多 32 個字，不能有逗號或雙引號。",
+  renamed: "已改名為 {name}",
+  reported_as: "裝置自稱 {name}",
+  static_removed: "已移除固定 IP {ip}",
 
   band_2g: "2.4 GHz",
   band_5g: "5 GHz",
@@ -365,7 +390,7 @@ export const zh: Record<Key, string> = {
   static_add_title: "新增固定 IP",
   static_remove_why: "為什麼不能移除？",
   static_remove_text:
-    "這個韌體上，路由器的移除指令（lan.remove_static_bind）不管怎麼傳都回「Invalid params」，所以沒辦法透過 API 做。要移除請用 SSH 登入路由器，先用 `uci show dhcp` 找出它的編號，再執行 `uci delete dhcp.@host[N]`、`uci commit dhcp` 和 `/etc/init.d/dnsmasq restart`。",
+    "這台路由器的韌體拒絕了移除指令（lan.remove_static_bind 回「Invalid params」），所以沒辦法透過 API 做。要移除請用 SSH 登入路由器，先用 `uci show dhcp` 找出它的編號，再執行 `uci delete dhcp.@host[N]`、`uci commit dhcp` 和 `/etc/init.d/dnsmasq restart`。",
 
   activity_hint: "路由器上改了什麼、是誰改的：這個面板、服務呼叫（腳本、自動化、AI 代理）或實體。",
   activity_empty: "目前沒有紀錄。",
@@ -387,6 +412,10 @@ export const zh: Record<Key, string> = {
   log_forget_failed: "沒能移除 {mac} 的記錄：{error}",
   log_rebooted: "已重新開機 {router}",
   log_reboot_failed: "沒能重新開機 {router}：{error}",
+  log_static_ip_removed: "移除了 {name}（{mac}）的固定 IP {ip}",
+  log_static_ip_remove_failed: "沒能移除 {mac} 的固定 IP：{error}",
+  log_client_renamed: "把 {old} 改名為「{name}」（{mac}）",
+  log_rename_failed: "沒能幫 {mac} 改名稱：{error}",
 
   err_invalid_mac: "這不是有效的 MAC 位址。",
   err_invalid_ip: "這不是有效的 IPv4 位址。",
@@ -397,9 +426,14 @@ export const zh: Record<Key, string> = {
   err_not_router_mode: "只有路由器模式才能用。",
   err_not_blacklist_mode: "路由器目前是白名單模式，封鎖的意義會剛好相反。",
   err_ip_outside_lan: "這個位址不能用：要在路由器的 LAN 網段內，而且不是網段位址、廣播位址或路由器自己。",
-  err_mac_already_bound: "這台裝置已經有固定 IP，而這台路由器的 API 沒辦法移除舊的，所以不重複新增。",
+  err_mac_already_bound: "這台裝置已經有固定 IP，要改的話先移除舊的。",
   err_ip_already_bound: "這個位址已經給了另一台裝置。",
   err_client_online: "只能移除離線裝置的記錄。",
+  err_not_bound: "這台裝置沒有固定 IP。",
+  err_static_ip_remove_unsupported: "這台路由器的韌體不接受移除固定 IP 的指令，請用 SSH 手動移除（見固定 IP 清單下面的說明）。",
+  err_bad_client_name: "裝置名稱最多 32 個字，不能有逗號、雙引號或控制字元。",
+  err_no_such_client: "路由器不認得這台裝置。",
+  err_rename_unsupported: "這台路由器的韌體沒有改裝置名稱的功能，請到路由器自己的管理頁面改。",
   err_auth_failed: "路由器拒絕了儲存的帳號密碼，請到「設定 › 裝置與服務」重新驗證。",
   err_api_error: "路由器回報錯誤",
   err_not_loaded: "這台路由器沒有載入。",

@@ -119,8 +119,8 @@ def test_the_bundle_talks_to_the_commands_the_integration_registers() -> None:
     in_bundle = set(re.findall(r"woow_glinet/[a-z_/]+", text))
     registered = {
         "woow_glinet/snapshot", "woow_glinet/subscribe", "woow_glinet/refresh", "woow_glinet/wifi/set", "woow_glinet/wifi/key",
-        "woow_glinet/client/block", "woow_glinet/client/forget", "woow_glinet/client/history", "woow_glinet/static_ip/add",
-        "woow_glinet/reboot",
+        "woow_glinet/client/block", "woow_glinet/client/forget", "woow_glinet/client/history", "woow_glinet/client/rename",
+        "woow_glinet/static_ip/add", "woow_glinet/static_ip/remove", "woow_glinet/reboot",
     }  # fmt: skip
     assert len(websocket_api._COMMANDS) == len(registered)
     assert in_bundle >= registered, f"the panel never calls: {registered - in_bundle}"

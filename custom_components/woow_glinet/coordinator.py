@@ -32,6 +32,13 @@ def _wifi_bands(res: Any) -> list[dict[str, Any]]:
     ]
 
 
+def _named_bind(bind: dict[str, Any]) -> dict[str, Any]:
+    """A reservation with its name under `name`: a GL-SFT1200 lists it as `name`, a GL-BE6500 as `tag`."""
+    if not bind.get("name") and bind.get("tag"):
+        return {**bind, "name": bind["tag"]}
+    return bind
+
+
 def _with_mac(value: Any) -> list[dict[str, Any]]:
     """The client records that are objects with a MAC address in text form (everything keys off it)."""
     return [c for c in dicts(value) if isinstance(c.get("mac"), str) and c["mac"]]
@@ -175,7 +182,7 @@ class GlinetCoordinator(DataUpdateCoordinator[GlinetData]):
             wan_speed=wan_speed,
             clients=clients,
             wifi_bands=_wifi_bands(wifi_res.get("res")),
-            static_binds=dicts(static_res.get("static_bind_list")),
+            static_binds=[_named_bind(b) for b in dicts(static_res.get("static_bind_list"))],
             blacklist_mode=bwl_res.get("mode", "black"),
             black_mac=strings(bwl_res.get("black_mac")),
             white_mac=strings(bwl_res.get("white_mac")),
@@ -205,6 +212,9 @@ class GlinetCoordinator(DataUpdateCoordinator[GlinetData]):
         and whichever wins isn't guaranteed to carry the friendliest name.
         This call is idempotent and authoritative, and self-heals if the
         router-side device name changes later.
+
+        The name is the one set on the router (`alias`, what its own admin UI shows) ahead of the hostname the
+        device reports (`name`), so a device renamed on the router is renamed here too.
         """
         registry = dr.async_get(self.hass)
         entry = self.config_entry
@@ -218,7 +228,7 @@ class GlinetCoordinator(DataUpdateCoordinator[GlinetData]):
             mac = client.get("mac")
             if not mac:
                 continue
-            name = client.get("name") or client.get("alias") or mac
+            name = client.get("alias") or client.get("name") or mac
             registry.async_get_or_create(
                 config_entry_id=self.config_entry.entry_id,
                 identifiers={(DOMAIN, f"client_{mac}")},

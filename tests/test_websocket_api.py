@@ -60,6 +60,8 @@ def commands(entry: MockConfigEntry) -> list[tuple[str, dict[str, Any]]]:
         ("woow_glinet/client/forget", {"entry_id": e, "mac": MAC2}),
         ("woow_glinet/client/history", {"entry_id": e, "mac": MAC0}),
         ("woow_glinet/static_ip/add", {"entry_id": e, "mac": MAC2, "ip": "192.168.8.50", "name": "TV"}),
+        ("woow_glinet/static_ip/remove", {"entry_id": e, "mac": MAC2}),
+        ("woow_glinet/client/rename", {"entry_id": e, "mac": MAC1, "name": "Desk PC"}),
         ("woow_glinet/reboot", {"entry_id": e}),
     ]
 
@@ -69,11 +71,11 @@ async def test_every_command_is_registered_and_tested(hass: HomeAssistant, clien
 
     registered = {name for name in hass.data[WEBSOCKET_API] if str(name).startswith("woow_glinet/")}
     assert registered == {type_ for type_, _ in commands(entry)}, "a command without a test (or a test for a command that is gone)"
-    assert len(registered) == 10 == len(ws_module._COMMANDS)
+    assert len(registered) == 12 == len(ws_module._COMMANDS)
 
 
 # ===================================================================================== admin only
-@pytest.mark.parametrize("index", range(10))
+@pytest.mark.parametrize("index", range(12))
 async def test_a_non_admin_user_is_refused_everywhere(hass: HomeAssistant, hass_ws_client: WebSocketGenerator, entry: MockConfigEntry,
                                                       hass_read_only_access_token: str, router: MockRouter, world: RouterWorld,
                                                       index: int) -> None:
@@ -138,6 +140,8 @@ ENTRY_COMMANDS = [
     ("woow_glinet/client/forget", {"mac": MAC2}),
     ("woow_glinet/client/history", {"mac": MAC0}),
     ("woow_glinet/static_ip/add", {"mac": MAC2, "ip": "192.168.8.50", "name": "TV"}),
+    ("woow_glinet/static_ip/remove", {"mac": MAC2}),
+    ("woow_glinet/client/rename", {"mac": MAC1, "name": "Desk PC"}),
     ("woow_glinet/reboot", {}),
 ]
 

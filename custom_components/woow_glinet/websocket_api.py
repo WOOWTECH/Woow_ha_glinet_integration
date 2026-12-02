@@ -189,6 +189,33 @@ async def ws_static_ip_add(hass: HomeAssistant, connection: websocket_api.Active
 
 @_command
 @websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): "woow_glinet/static_ip/remove",
+    vol.Required("entry_id"): str,
+    vol.Required("mac"): str,
+})
+@websocket_api.async_response
+async def ws_static_ip_remove(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    if (coordinator := _coordinator(hass, connection, msg)) is not None:
+        await _answer(connection, msg, coordinator.actions.remove_static_ip(msg["mac"], origin=_origin(connection)))
+
+
+@_command
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): "woow_glinet/client/rename",
+    vol.Required("entry_id"): str,
+    vol.Required("mac"): str,
+    vol.Required("name"): str,
+})
+@websocket_api.async_response
+async def ws_client_rename(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    if (coordinator := _coordinator(hass, connection, msg)) is not None:
+        await _answer(connection, msg, coordinator.actions.rename_client(msg["mac"], msg["name"], origin=_origin(connection)))
+
+
+@_command
+@websocket_api.require_admin
 @websocket_api.websocket_command({vol.Required("type"): "woow_glinet/reboot", vol.Required("entry_id"): str})
 @websocket_api.async_response
 async def ws_reboot(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
